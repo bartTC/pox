@@ -30,7 +30,8 @@ from .styles import (
 
 # Header of the hidden column holding the exact singular msgid of plural
 # entries. The visible source cell shows both forms, but splitting that text
-# back apart is ambiguous when the msgid itself contains newlines.
+# back apart is ambiguous when the msgid itself contains newlines. A value in
+# this column is also what marks a row as a plural entry for the import.
 SOURCE_SINGULAR_HEADER = "Source Language (singular)"
 
 # Headers of hidden columns holding each entry's exact context and obsolete
@@ -63,6 +64,26 @@ METADATA_HEADERS = (
     REFERENCES_HEADER,
     FLAGS_HEADER,
 )
+
+
+def count_translation_columns(
+    messages: list[Message], plural_hints: dict[int, str]
+) -> int:
+    """
+    Return how many translation columns the sheet needs.
+
+    Without plural messages that is one. With them it is one per plural form
+    of the language: two for German, one for Japanese. An entry with more
+    forms than the Plural-Forms header announces still gets a column for each.
+    """
+    forms = [
+        max(m.translation.msgstr, default=0) + 1
+        for m in messages
+        if isinstance(m.translation, PluralTranslation)
+    ]
+    if not forms:
+        return 1
+    return max(len(plural_hints), *forms)
 
 
 def format_references(occurrences: tuple[tuple[str, str], ...]) -> str:
@@ -215,14 +236,16 @@ class SpreadsheetGenerator:
         Attach a format to each cell.
         """
         plural_hints = context.plural_form_hints or {}
-        num_plurals = len(plural_hints)
-        has_plurals = num_plurals > 1 and any(m.is_plural for m in messages)
+        # Whether an entry is plural doesn't depend on the number of forms:
+        # Japanese has one, yet its plural entries still have two source strings.
+        has_plurals = any(m.is_plural for m in messages)
+        num_plurals = count_translation_columns(messages, plural_hints)
 
         # Extra columns beyond the base "Translation" column (which holds form 0)
-        extra_cols = num_plurals - 1 if has_plurals else 0
+        extra_cols = num_plurals - 1
 
         base_translation_label = "Translation"
-        if has_plurals:
+        if num_plurals > 1:
             hint = plural_hints.get(0, "Singular")
             base_translation_label = f"Translation ({hint})"
 
@@ -234,10 +257,10 @@ class SpreadsheetGenerator:
         ]
 
         # Add extra plural translation headers (forms 1, 2, ...)
+        for i in range(1, num_plurals):
+            hint = plural_hints.get(i, f"Plural Form {i + 1}")
+            header.append((f"Translation ({hint})", S.HEADER))
         if has_plurals:
-            for i in range(1, num_plurals):
-                hint = plural_hints.get(i, f"Plural Form {i + 1}")
-                header.append((f"Translation ({hint})", S.HEADER))
             header.append((SOURCE_SINGULAR_HEADER, S.HEADER))
         header.extend(
             (h, S.HEADER)
@@ -362,12 +385,9 @@ class SpreadsheetGenerator:
             apply_row_stripes(ws, data_start=2, data_end=ws.max_row)
 
         # Apply thick black borders around empty translation columns
-        num_translation_cols = 1
-        plural_hints = context.plural_form_hints or {}
-        num_plurals = len(plural_hints)
-        has_plurals = num_plurals > 1 and any(m.is_plural for m in context.messages)
-        if has_plurals:
-            num_translation_cols = num_plurals
+        num_translation_cols = count_translation_columns(
+            context.messages, context.plural_form_hints or {}
+        )
         apply_empty_borders(ws, translation_col=4, num_cols=num_translation_cols)
 
         format_as_text(ws, first_col=4, num_cols=num_translation_cols)

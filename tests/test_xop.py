@@ -225,19 +225,19 @@ def test_singular_entry_in_plural_sheet_stays_singular(
     assert not entries["Hello"].msgstr_plural
 
 
-def _import(tmp_path: Path, xlsx_path: Path) -> polib.POFile:
+def _import(tmp_path: Path, xlsx_path: Path, lang: str = "de") -> polib.POFile:
     opts = argparse.Namespace(
         xlsx_file=[str(xlsx_path)],
         outdir=tmp_path,
         filename="{lang}.po",
     )
     Excel2PoConverter(options=opts).run()
-    return polib.pofile(str(tmp_path / "de.po"))
+    return polib.pofile(str(tmp_path / f"{lang}.po"))
 
 
-def _export(tmp_path: Path, po_content: str) -> Path:
+def _export(tmp_path: Path, po_content: str, header: str | None = None) -> Path:
     po_path = tmp_path / "input.po"
-    po_path.write_text(PO_HEADER + po_content)
+    po_path.write_text((header or PO_HEADER) + po_content, encoding="utf-8")
     gen = SpreadsheetGenerator(outdir=tmp_path)
     return gen.generate(filename="test_{lang}.xlsx", context=build_context(po_path))
 
@@ -698,3 +698,325 @@ def test_legacy_sheet_has_no_comments_or_flags(tmp_path: Path) -> None:
     po = _import(tmp_path, LEGACY_XLSX)
     for e in po:
         assert (e.tcomment, e.comment, e.occurrences, e.flags) == ("", "", [], [])
+
+
+# --- Languages with a single plural form (nplurals=1) ---------------------
+#
+# Japanese, Chinese, Korean and others use one form for every count, but the
+# English source of a plural entry still has two strings.
+
+JAPANESE_PO = FIXTURES / "plurals_japanese.po"
+
+# Exported with pox-convert 1.2.0 from fixtures/plurals_japanese.po. That
+# version wrote the singular msgid of plural rows without a header for it, so
+# in those rows every hidden value sits one column to the right of its header.
+SHIFTED_XLSX = FIXTURES / "legacy_v1.2.0_japanese.xlsx"
+
+JA_HEADER = """msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\\n"
+"Language: ja\\n"
+"Plural-Forms: nplurals=1; plural=0;\\n"
+
+"""
+
+
+def full_key(e: polib.POEntry) -> tuple:
+    """Return entry_key() plus the comments, references and flags."""
+    return (*entry_key(e), e.comment, e.tcomment, list(e.occurrences), list(e.flags))
+
+
+def _export_japanese(tmp_path: Path) -> Path:
+    gen = SpreadsheetGenerator(outdir=tmp_path)
+    return gen.generate(filename="test_{lang}.xlsx", context=build_context(JAPANESE_PO))
+
+
+def test_single_form_plural_entry_stays_plural(tmp_path: Path) -> None:
+    """The entry from the bug report: two source strings, one translation."""
+    content = """msgid "file"
+msgid_plural "files"
+msgstr[0] "ファイル"
+"""
+    po = _import(tmp_path, _export(tmp_path, content, JA_HEADER), "ja")
+    entry = po[0]
+    assert (entry.msgid, entry.msgid_plural) == ("file", "files")
+    assert entry.msgctxt is None
+    assert entry.msgstr_plural == {0: "ファイル"}
+    assert not entry.msgstr
+
+
+def test_single_form_catalog_roundtrips_unchanged(tmp_path: Path) -> None:
+    """Every entry of a Japanese catalog survives PO -> Excel -> PO."""
+    source = polib.pofile(str(JAPANESE_PO))
+    result = _import(tmp_path, _export_japanese(tmp_path), "ja")
+    assert [full_key(e) for e in result] == [full_key(e) for e in source]
+    assert result.metadata["Plural-Forms"] == "nplurals=1; plural=0;"
+
+
+def test_single_form_untranslated_plural_stays_plural(tmp_path: Path) -> None:
+    """A plural entry without a translation imports as plural, not singular."""
+    po = _import(tmp_path, _export_japanese(tmp_path), "ja")
+    entry = po.find("%d day")
+    assert entry.msgid_plural == "%d days"
+    assert entry.msgstr_plural == {0: ""}
+
+
+def test_single_form_plural_keeps_its_context(tmp_path: Path) -> None:
+    """The context of a plural entry is neither lost nor read as "obsolete"."""
+    po = _import(tmp_path, _export_japanese(tmp_path), "ja")
+    entry = po.find("%d message")
+    assert entry.msgctxt == "inbox"
+    assert entry.msgid_plural == "%d messages"
+    assert not entry.obsolete
+    assert entry.tcomment == "Keep it short"
+
+
+def test_single_form_obsolete_plural_entry(tmp_path: Path) -> None:
+    """An obsolete plural entry stays obsolete, plural and without context."""
+    po = _import(tmp_path, _export_japanese(tmp_path), "ja")
+    entry = po.find("%d apple", include_obsolete_entries=True)
+    assert entry.obsolete
+    assert entry.msgctxt is None
+    assert entry.msgid_plural == "%d apples"
+    assert entry.msgstr_plural == {0: "%d個のりんご"}
+
+
+def test_single_form_singular_entries_stay_singular(tmp_path: Path) -> None:
+    """Singular entries next to plural ones keep msgstr and gain no plural."""
+    po = _import(tmp_path, _export_japanese(tmp_path), "ja")
+    for msgid, msgctxt, msgstr in (
+        ("Hello", None, "こんにちは"),
+        ("Open", "button", "開く"),
+        ("Goodbye", None, ""),
+    ):
+        entry = po.find(msgid)
+        assert entry.msgctxt == msgctxt
+        assert entry.msgstr == msgstr
+        assert not entry.msgid_plural
+        assert not entry.msgstr_plural
+
+
+def test_single_form_translation_typed_into_the_sheet(tmp_path: Path) -> None:
+    """What a translator fills in for a plural entry lands in msgstr[0]."""
+    xlsx_path = _export_japanese(tmp_path)
+    wb = load_workbook(str(xlsx_path))
+    ws = wb.worksheets[0]
+    row = next(r for r in ws.iter_rows(min_row=2) if r[2].value == "%d day\n%d days")
+    row[3].value = "%d日"
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    entry = _import(tmp_path, xlsx_path, "ja").find("%d day")
+    assert entry.msgid_plural == "%d days"
+    assert entry.msgstr_plural == {0: "%d日"}
+
+
+def test_single_form_multiline_plural_source(tmp_path: Path) -> None:
+    """Plural msgids containing newlines are split back apart exactly."""
+    content = """msgid "One\\nline"
+msgid_plural "Many\\nlines"
+msgstr[0] "行"
+"""
+    po = _import(tmp_path, _export(tmp_path, content, JA_HEADER), "ja")
+    assert po[0].msgid == "One\nline"
+    assert po[0].msgid_plural == "Many\nlines"
+    assert po[0].msgstr_plural == {0: "行"}
+
+
+def test_single_form_singular_msgid_with_newline_stays_singular(
+    tmp_path: Path,
+) -> None:
+    """A singular msgid that looks like "context, newline, text" isn't split."""
+    content = """msgctxt "Total"
+msgid "Total\\n%d files"
+msgstr "合計\\n%d個のファイル"
+
+msgid "file"
+msgid_plural "files"
+msgstr[0] "ファイル"
+"""
+    po = _import(tmp_path, _export(tmp_path, content, JA_HEADER), "ja")
+    assert po[0].msgid == "Total\n%d files"
+    assert po[0].msgctxt == "Total"
+    assert po[0].msgstr == "合計\n%d個のファイル"
+    assert not po[0].msgid_plural
+    assert po[1].msgid_plural == "files"
+
+
+def test_single_form_catalog_without_plural_entries(tmp_path: Path) -> None:
+    """A Japanese catalog with only singular entries roundtrips as before."""
+    content = """msgctxt "button"
+msgid "Open"
+msgstr "開く"
+
+msgid "Close"
+msgstr ""
+"""
+    po = _import(tmp_path, _export(tmp_path, content, JA_HEADER), "ja")
+    assert [entry_key(e) for e in po] == [
+        ("button", "Open", "", "開く", {}, False),
+        (None, "Close", "", "", {}, False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("lang", "translation"),
+    [
+        ("ja", "%d個のファイル"),
+        ("zh_CN", "%d 个文件"),
+        ("zh_TW", "%d 個檔案"),
+        ("ko", "파일 %d개"),
+        ("vi", "%d tệp"),
+        ("th", "%d ไฟล์"),
+        ("id", "%d berkas"),
+    ],
+)
+def test_languages_with_a_single_plural_form(
+    tmp_path: Path, lang: str, translation: str
+) -> None:
+    """Plural entries roundtrip for each common language with nplurals=1."""
+    header = JA_HEADER.replace("Language: ja", f"Language: {lang}")
+    content = f"""msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "{translation}"
+
+msgid "Hello"
+msgstr "x"
+"""
+    po = _import(tmp_path, _export(tmp_path, content, header), lang)
+    assert po.metadata["Language"] == lang
+    assert entry_key(po[0]) == (
+        None,
+        "%d file",
+        "%d files",
+        "",
+        {0: translation},
+        False,
+    )
+    assert entry_key(po[1]) == (None, "Hello", "", "x", {}, False)
+
+
+def test_entry_with_more_forms_than_the_header_announces(tmp_path: Path) -> None:
+    """A second form in a nplurals=1 catalog gets its own column and survives."""
+    content = """msgid "file"
+msgid_plural "files"
+msgstr[0] "ファイル"
+msgstr[1] "ファイル群"
+"""
+    po = _import(tmp_path, _export(tmp_path, content, JA_HEADER), "ja")
+    assert po[0].msgid_plural == "files"
+    assert po[0].msgstr_plural == {0: "ファイル", 1: "ファイル群"}
+
+
+def test_plural_entries_without_plural_forms_header(tmp_path: Path) -> None:
+    """Without a Plural-Forms header the two usual forms still roundtrip."""
+    header = """msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\\n"
+"Language: de\\n"
+
+"""
+    content = """msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "%d Datei"
+msgstr[1] "%d Dateien"
+"""
+    po = _import(tmp_path, _export(tmp_path, content, header))
+    assert po[0].msgid_plural == "%d files"
+    assert po[0].msgstr_plural == {0: "%d Datei", 1: "%d Dateien"}
+
+
+def test_two_form_sheet_with_deleted_singular_column(tmp_path: Path) -> None:
+    """If the hidden column is gone, hatching still tells the row types apart."""
+    xlsx_path = _export(tmp_path, MIXED_UNTRANSLATED_PO)
+    wb = load_workbook(str(xlsx_path))
+    ws = wb.worksheets[0]
+    header = [c.value for c in ws[1]]
+    ws.cell(
+        row=1, column=header.index("Source Language (singular)") + 1
+    ).value = "Something else"
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    # Without the column the exact singular is lost; the source cell is kept
+    # whole, as for sheets from 1.1.0.
+    entries = {e.msgid: e for e in _import(tmp_path, xlsx_path)}
+    translated = entries["%d file\n%d files"]
+    assert translated.msgstr_plural == {0: "%d Datei", 1: "%d Dateien"}
+    assert entries["%d item\n%d items"].msgstr_plural == {0: "", 1: ""}
+    assert not entries["Hello"].msgstr_plural
+    assert not entries["Goodbye"].msgstr_plural
+
+
+# --- Sheets exported by 1.2.0 for a language with a single plural form ------
+
+
+def test_shifted_sheet_is_what_1_2_0_wrote() -> None:
+    """The fixture has no singular header and one value beyond the header."""
+    wb = load_workbook(str(SHIFTED_XLSX))
+    ws = wb.worksheets[0]
+    header = [c.value for c in ws[1]]
+    assert "Source Language (singular)" not in header
+    assert header[-1] is None
+    assert ws.cell(row=2, column=header.index("Context (original)") + 1).value == (
+        "%d file"
+    )
+    wb.close()
+
+
+def test_shifted_sheet_imports_like_the_source(tmp_path: Path) -> None:
+    """A 1.2.0 sheet imports to the catalog it was exported from."""
+    source = polib.pofile(str(JAPANESE_PO))
+    result = _import(tmp_path, SHIFTED_XLSX, "ja")
+    assert [full_key(e) for e in result] == [full_key(e) for e in source]
+
+
+def test_shifted_sheet_plural_entry(tmp_path: Path) -> None:
+    """Its plural rows get msgid_plural back and no made-up context."""
+    entry = _import(tmp_path, SHIFTED_XLSX, "ja").find("%d file")
+    assert entry.msgid_plural == "%d files"
+    assert entry.msgctxt is None
+    assert entry.msgstr_plural == {0: "%d個のファイル"}
+    assert entry.comment == "Shown in the file list"
+    assert entry.occurrences == [("app/files.py", "12")]
+    assert entry.flags == ["python-format"]
+
+
+def test_shifted_sheet_plural_entry_with_context(tmp_path: Path) -> None:
+    """A real context isn't mistaken for the obsolete flag one column on."""
+    entry = _import(tmp_path, SHIFTED_XLSX, "ja").find("%d message")
+    assert entry.msgctxt == "inbox"
+    assert not entry.obsolete
+    assert entry.tcomment == "Keep it short"
+    assert entry.msgstr_plural == {0: "%d件のメッセージ"}
+
+
+def test_shifted_sheet_obsolete_plural_entry(tmp_path: Path) -> None:
+    """An obsolete plural row stays obsolete instead of gaining a comment."""
+    po = _import(tmp_path, SHIFTED_XLSX, "ja")
+    entry = po.find("%d apple", include_obsolete_entries=True)
+    assert entry.obsolete
+    assert entry.msgid_plural == "%d apples"
+    assert not entry.tcomment
+
+
+def test_shifted_sheet_singular_entries(tmp_path: Path) -> None:
+    """Singular rows of such a sheet were never shifted and stay as they are."""
+    po = _import(tmp_path, SHIFTED_XLSX, "ja")
+    assert entry_key(po.find("Open")) == ("button", "Open", "", "開く", {}, False)
+    assert entry_key(po.find("Hello")) == (None, "Hello", "", "こんにちは", {}, False)
+
+
+def test_shifted_sheet_with_translation_filled_in(tmp_path: Path) -> None:
+    """A translator's work in a 1.2.0 sheet is imported into msgstr[0]."""
+    xlsx_path = tmp_path / "translated_ja.xlsx"
+    wb = load_workbook(str(SHIFTED_XLSX))
+    ws = wb.worksheets[0]
+    row = next(r for r in ws.iter_rows(min_row=2) if r[2].value == "%d day\n%d days")
+    row[3].value = "%d日"
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    entry = _import(tmp_path, xlsx_path, "ja").find("%d day")
+    assert entry.msgid_plural == "%d days"
+    assert entry.msgstr_plural == {0: "%d日"}

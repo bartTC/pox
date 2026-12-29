@@ -69,6 +69,8 @@ plural forms):
 - Plural entries show the singular and plural source text on two lines and
   get one column per plural form of the language.
 - Plural columns that don't apply to a singular message are hatched gray.
+- Languages with a single plural form, such as Japanese, have one Translation
+  column. Their plural entries still show both source forms.
 - Obsolete entries show "obsolete" in the Context column.
 - Translation cells are formatted as Text, so Excel keeps what translators
   type as typed instead of turning `1/2` into a date or `=...` into a

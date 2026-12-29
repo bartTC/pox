@@ -25,26 +25,52 @@ from pox.styles import NOT_APPLICABLE_PATTERN, YELLOW
 from pox.utils import dedent
 
 
-def is_singular_row(cells: tuple, num_translation_cols: int, *, legacy: bool) -> bool:
+def is_singular_row(cells: tuple, num_translation_cols: int) -> bool:
     """
-    Return whether a row in a plural-enabled sheet holds a singular message.
+    Return whether a row holds a singular message, judging by its cells alone.
+
+    Only for sheets without the hidden singular-source column, which otherwise
+    tells the two apart. Those sheets have plural rows only if they have
+    several translation columns.
 
     The export hatches the extra plural columns of singular rows. Any hatched
     cell is enough, so a translator pasting over one of them doesn't turn the
     row into a plural entry.
 
-    Legacy sheets predate the hatching. Their exporter gave plural rows either
-    a value in every plural cell or the yellow "empty" fill, so extra cells that
-    are all blank and not yellow belong to a singular row.
+    Sheets from 1.1.0 and older predate the hatching. Their exporter gave
+    plural rows either a value in every plural cell or the yellow "empty" fill,
+    so extra cells that are all blank and not yellow belong to a singular row.
     """
+    if num_translation_cols == 1:
+        return True
     extra = cells[4 : 3 + num_translation_cols]
     if any(c.fill.fill_type == NOT_APPLICABLE_PATTERN for c in extra):
         return True
-    if not legacy:
-        return False
     return all(not c.value for c in extra) and not any(
         c.fill.fgColor.rgb == YELLOW for c in extra
     )
+
+
+def pop_unlabeled_singular(row: list[str], layout: "SheetLayout") -> str | None:
+    r"""
+    Repair a plural row exported by 1.2.0 for a language with one plural form.
+
+    That version left out the header of the singular-source column in such
+    sheets but still wrote the value, so in plural rows every hidden value sits
+    one column to the right of its header and the singular msgid sits under
+    "Context (original)". Such a row is recognized by its source cell starting
+    with that value and a newline. The value is removed from the row, which
+    puts the rest back under their headers, and returned.
+
+    Return None for every other row, which is left as it is.
+    """
+    if layout.singular_col is not None or layout.context_col is None:
+        return None
+    singular = row[layout.context_col]
+    if not singular or not row[2].startswith(f"{singular}\n"):
+        return None
+    del row[layout.context_col]
+    return singular
 
 
 def cell_text(value: object) -> str:
@@ -92,7 +118,9 @@ class SheetLayout:
 
     # Columns: id, Context, Source Language, Translation, [extra plural cols...]
     num_translation_cols: int
-    # Exports before this column existed only carry the plural msgid
+    # Holds the singular msgid of plural rows and is empty in singular rows.
+    # Exports before this column existed only carry the plural msgid, and
+    # 1.2.0 left it out for languages with a single plural form.
     singular_col: int | None
     # Older exports only have the visible Context column, where "obsolete"
     # replaces the context of obsolete entries.
@@ -135,7 +163,10 @@ def row_to_entry(cells: tuple, layout: SheetLayout) -> polib.POEntry | None:
     if not row[0]:
         return None
 
-    entry = _row_to_bare_entry(cells, row, layout)
+    unlabeled_singular = pop_unlabeled_singular(row, layout)
+    row += [""] * (layout.width - len(row))
+
+    entry = _row_to_bare_entry(cells, row, layout, unlabeled_singular)
     if layout.tcomment_col is not None:
         entry.tcomment = row[layout.tcomment_col]
     if layout.comment_col is not None:
@@ -148,9 +179,18 @@ def row_to_entry(cells: tuple, layout: SheetLayout) -> polib.POEntry | None:
 
 
 def _row_to_bare_entry(
-    cells: tuple, row: list[str], layout: SheetLayout
+    cells: tuple,
+    row: list[str],
+    layout: SheetLayout,
+    unlabeled_singular: str | None,
 ) -> polib.POEntry:
-    """Build a PO entry's context, msgids and translations from a sheet row."""
+    """
+    Build a PO entry's context, msgids and translations from a sheet row.
+
+    A row is a plural entry if it has a singular msgid in the hidden column,
+    however many translation columns the language has. Sheets without that
+    column fall back to pop_unlabeled_singular() and is_singular_row().
+    """
     if layout.context_col is not None and layout.obsolete_col is not None:
         context = row[layout.context_col] or None
         obsolete = bool(row[layout.obsolete_col])
@@ -160,8 +200,15 @@ def _row_to_bare_entry(
     msgid = row[2]
 
     n = layout.num_translation_cols
-    if n > 1 and not is_singular_row(cells, n, legacy=layout.singular_col is None):
-        singular = row[layout.singular_col] if layout.singular_col is not None else None
+    if layout.singular_col is not None:
+        singular: str | None = row[layout.singular_col]
+        is_plural = bool(singular)
+    elif unlabeled_singular:
+        singular, is_plural = unlabeled_singular, True
+    else:
+        singular, is_plural = None, not is_singular_row(cells, n)
+
+    if is_plural:
         msgid, msgid_plural = split_plural_source(msgid, singular)
         entry = polib.POEntry(
             msgid=msgid,

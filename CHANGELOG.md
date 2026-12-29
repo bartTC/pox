@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Python 3.15 is supported and tested.
 
+### Fixed
+
+- A roundtrip turned plural entries into singular ones, with a made-up
+  context, for languages with a single plural form, such as Japanese, Chinese
+  and Korean. The export now stores the singular `msgid` of plural entries
+  for these languages too, and the import recognizes plural entries by it
+  instead of by the number of translation columns. Spreadsheets exported with
+  1.2.0 are repaired on import.
+- A plural entry with more forms than the `Plural-Forms` header announces
+  lost the additional ones on export.
+
 ## [1.2.0] - 2026-11-16
 
 ### Added

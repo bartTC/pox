@@ -308,3 +308,122 @@ def test_references_format_and_parse_back(
 ) -> None:
     """References written to a cell parse back to the same (file, line) pairs."""
     assert parse_references(format_references(occurrences)) == list(occurrences)
+
+
+# --- Languages with a single plural form (nplurals=1) ---------------------
+
+
+def _japanese_sheet(tmp_path: Path) -> Path:
+    gen = SpreadsheetGenerator(outdir=tmp_path)
+    return gen.generate(
+        filename="test_{lang}.xlsx",
+        context=build_context(FIXTURES / "plurals_japanese.po"),
+    )
+
+
+def test_single_form_has_one_translation_column(tmp_path: Path) -> None:
+    """Japanese plural entries need one translation column, without a hint."""
+    wb = load_workbook(str(_japanese_sheet(tmp_path)))
+    header = [c.value for c in wb.worksheets[0][1]]
+    assert header[:5] == [
+        "id",
+        "Context",
+        "Source Language",
+        "Translation",
+        "Source Language (singular)",
+    ]
+    wb.close()
+
+
+def test_single_form_plural_row_shows_both_source_forms(tmp_path: Path) -> None:
+    """The source cell of a plural row has the singular and the plural."""
+    wb = load_workbook(str(_japanese_sheet(tmp_path)))
+    ws = wb.worksheets[0]
+    assert [c.value for c in ws[2][:4]] == [
+        1,
+        None,
+        "%d file\n%d files",
+        "%d個のファイル",
+    ]
+    wb.close()
+
+
+def test_single_form_hidden_values_sit_under_their_headers(tmp_path: Path) -> None:
+    """No row is wider than the header, and each value is in its own column."""
+    wb = load_workbook(str(_japanese_sheet(tmp_path)))
+    ws = wb.worksheets[0]
+    header = [c.value for c in ws[1]]
+    assert None not in header
+    rows = [
+        dict(zip(header, r, strict=True))
+        for r in ws.iter_rows(min_row=2, values_only=True)
+    ]
+    assert [r["Source Language (singular)"] for r in rows] == [
+        "%d file",
+        "%d message",
+        "%d day",
+        None,
+        None,
+        None,
+        "%d apple",
+    ]
+    assert [r["Context (original)"] for r in rows] == [
+        None,
+        "inbox",
+        None,
+        None,
+        "button",
+        None,
+        None,
+    ]
+    assert [r["Obsolete"] for r in rows] == [None] * 6 + ["obsolete"]
+    assert rows[0]["Flags"] == "python-format"
+    assert rows[0]["References"] == "app/files.py:12"
+    wb.close()
+
+
+def test_single_form_singular_column_is_hidden(tmp_path: Path) -> None:
+    """The singular-source column is hidden like the other import columns."""
+    wb = load_workbook(str(_japanese_sheet(tmp_path)))
+    ws = wb.worksheets[0]
+    assert ws.column_dimensions["E"].hidden
+    assert not ws.column_dimensions["D"].hidden
+    wb.close()
+
+
+def test_single_form_untranslated_plural_is_highlighted(tmp_path: Path) -> None:
+    """An untranslated plural entry gets the yellow fill and Text format."""
+    wb = load_workbook(str(_japanese_sheet(tmp_path)))
+    ws = wb.worksheets[0]
+    cell = ws.cell(row=4, column=4)  # "%d day"
+    assert cell.value is None
+    assert cell.fill.fgColor.rgb == "FFFFF2CC"
+    assert cell.number_format == "@"
+    wb.close()
+
+
+def test_single_form_without_plural_entries_has_no_singular_column(
+    tmp_path: Path,
+) -> None:
+    """A catalog with only singular entries keeps the plain layout."""
+    po_path = tmp_path / "input.po"
+    po_path.write_text(
+        'msgid ""\nmsgstr ""\n'
+        '"Content-Type: text/plain; charset=UTF-8\\n"\n'
+        '"Language: ja\\n"\n'
+        '"Plural-Forms: nplurals=1; plural=0;\\n"\n\n'
+        'msgid "Hello"\nmsgstr "こんにちは"\n',
+        encoding="utf-8",
+    )
+    gen = SpreadsheetGenerator(outdir=tmp_path)
+    result = gen.generate(filename="test_{lang}.xlsx", context=build_context(po_path))
+    wb = load_workbook(str(result))
+    header = [c.value for c in wb.worksheets[0][1]]
+    assert header[:5] == [
+        "id",
+        "Context",
+        "Source Language",
+        "Translation",
+        "Context (original)",
+    ]
+    wb.close()

@@ -1,0 +1,37 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: demo\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+#. Shown in the file list
+#: app/files.py:12
+#, python-format
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "%d個のファイル"
+
+# Keep it short
+msgctxt "inbox"
+msgid "%d message"
+msgid_plural "%d messages"
+msgstr[0] "%d件のメッセージ"
+
+msgid "%d day"
+msgid_plural "%d days"
+msgstr[0] ""
+
+msgid "Hello"
+msgstr "こんにちは"
+
+msgctxt "button"
+msgid "Open"
+msgstr "開く"
+
+msgid "Goodbye"
+msgstr ""
+
+#~ msgid "%d apple"
+#~ msgid_plural "%d apples"
+#~ msgstr[0] "%d個のりんご"
