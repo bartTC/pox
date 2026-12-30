@@ -843,6 +843,24 @@ msgstr[0] "ファイル"
     assert po[1].msgid_plural == "files"
 
 
+def test_multiline_singular_without_plural_entries(tmp_path: Path) -> None:
+    """A matching context must not shift the metadata of a singular row."""
+    content = """# Keep the line break
+#: ui.py:84
+#, python-format
+msgctxt "Total"
+msgid "Total\\n%d files"
+msgstr "合計\\n%d個のファイル"
+
+#~ msgctxt "Archive"
+#~ msgid "Archive\\nOld files"
+#~ msgstr "過去のファイル"
+"""
+    po = _import(tmp_path, _export(tmp_path, content, JA_HEADER), "ja")
+    source = polib.pofile(JA_HEADER + content)
+    assert [full_key(e) for e in po] == [full_key(e) for e in source]
+
+
 def test_single_form_catalog_without_plural_entries(tmp_path: Path) -> None:
     """A Japanese catalog with only singular entries roundtrips as before."""
     content = """msgctxt "button"
@@ -1005,6 +1023,28 @@ def test_shifted_sheet_singular_entries(tmp_path: Path) -> None:
     po = _import(tmp_path, SHIFTED_XLSX, "ja")
     assert entry_key(po.find("Open")) == ("button", "Open", "", "開く", {}, False)
     assert entry_key(po.find("Hello")) == (None, "Hello", "", "こんにちは", {}, False)
+
+
+def test_shifted_sheet_multiline_singular(tmp_path: Path) -> None:
+    """A 1.2.0 sheet can have both shifted and unshifted multiline rows."""
+    xlsx_path = tmp_path / "mixed_ja.xlsx"
+    wb = load_workbook(str(SHIFTED_XLSX))
+    ws = wb.worksheets[0]
+    row = next(r for r in ws.iter_rows(min_row=2) if r[2].value == "Open")
+    row[2].value = "button\nOpen"
+    # The obsolete plural row has a real context under "Obsolete".
+    apple = next(r for r in ws.iter_rows(min_row=2) if r[1].value == "obsolete")
+    apple[5].value = "obsolete"
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    po = _import(tmp_path, xlsx_path, "ja")
+    entry = po.find("button\nOpen")
+    assert entry is not None
+    assert entry_key(entry) == ("button", "button\nOpen", "", "開く", {}, False)
+    plural = po.find("%d apple", include_obsolete_entries=True)
+    assert plural.msgctxt == "obsolete"
+    assert plural.msgid_plural == "%d apples"
 
 
 def test_shifted_sheet_with_translation_filled_in(tmp_path: Path) -> None:

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Import could split a singular message into a plural entry and lose its
+  context when the first line of the source matched the context.
+
 ## [1.3.0] - 2026-12-29
 
 ### Added

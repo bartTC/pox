@@ -58,9 +58,8 @@ def pop_unlabeled_singular(row: list[str], layout: "SheetLayout") -> str | None:
     That version left out the header of the singular-source column in such
     sheets but still wrote the value, so in plural rows every hidden value sits
     one column to the right of its header and the singular msgid sits under
-    "Context (original)". Such a row is recognized by its source cell starting
-    with that value and a newline. The value is removed from the row, which
-    puts the rest back under their headers, and returned.
+    "Context (original)". After checking the metadata, confirm that the source
+    starts with this value and a newline, then remove it to realign the row.
 
     Return None for every other row, which is left as it is.
     """
@@ -155,6 +154,28 @@ class SheetLayout:
         )
 
 
+def _has_matching_context(cells: tuple, row: list[str], layout: SheetLayout) -> bool:
+    """Tell a real context matching the first line from a shifted 1.2.0 row."""
+    if layout.context_col is None or layout.obsolete_col is None:
+        return False
+    # A shifted row has a flags cell past the last header. Even empty
+    # flags have text wrapping, unlike a stripe past a singular row.
+    if layout.flags_col is not None and layout.flags_col + 1 < len(cells):
+        extra = cells[layout.flags_col + 1]
+        if extra.value or (extra.alignment and extra.alignment.wrap_text):
+            return False
+
+    # A spreadsheet editor may have dropped the empty trailing cell.
+    # Check the visible context against the hidden values as well.
+    marker = row[layout.obsolete_col]
+    if not marker:
+        return bool(row[1]) and row[1] == row[layout.context_col]
+    # A real context named "obsolete" doesn't italicize the translation.
+    return bool(
+        marker == row[1] == OBSOLETE_MARKER and cells[3].font and cells[3].font.italic
+    )
+
+
 def row_to_entry(cells: tuple, layout: SheetLayout) -> polib.POEntry | None:
     """Build a PO entry from a sheet row, or return None for a blank row."""
     row = [cell_text(c.value) for c in cells]
@@ -163,7 +184,9 @@ def row_to_entry(cells: tuple, layout: SheetLayout) -> polib.POEntry | None:
     if not row[0]:
         return None
 
-    unlabeled_singular = pop_unlabeled_singular(row, layout)
+    unlabeled_singular = None
+    if layout.singular_col is None and not _has_matching_context(cells, row, layout):
+        unlabeled_singular = pop_unlabeled_singular(row, layout)
     row += [""] * (layout.width - len(row))
 
     entry = _row_to_bare_entry(cells, row, layout, unlabeled_singular)
