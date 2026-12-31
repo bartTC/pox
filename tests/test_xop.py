@@ -1557,3 +1557,24 @@ def test_inserted_column_in_a_sheet_without_hidden_columns(tmp_path: Path) -> No
     result = _import(tmp_path, xlsx_path)
     assert [entry_key(e) for e in result] == [entry_key(e) for e in expected]
     assert {e.msgid: e.msgctxt for e in result}["Open"] == "adjective"
+
+
+def test_empty_context_is_not_the_same_as_none(tmp_path: Path) -> None:
+    """An empty msgctxt and no msgctxt are two messages in gettext, and stay two."""
+    content = """msgctxt ""
+msgid "Open"
+msgstr "Offen"
+
+msgid "Open"
+msgstr "Öffnen"
+
+#~ msgctxt ""
+#~ msgid "Old"
+#~ msgstr "Alt"
+"""
+    result = _import(tmp_path, _export(tmp_path, content))
+    assert [entry_key(e) for e in result] == [
+        ("", "Open", "", "Offen", {}, False),
+        (None, "Open", "", "Öffnen", {}, False),
+        ("", "Old", "", "Alt", {}, True),
+    ]

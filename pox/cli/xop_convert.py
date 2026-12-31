@@ -15,6 +15,7 @@ from pox.base import ArgumentFormatter, BaseConverter, is_safe_language
 from pox.spreadsheet import (
     COMMENT_HEADER,
     CONTEXT_HEADER,
+    EMPTY_CONTEXT,
     FLAGS_HEADER,
     OBSOLETE_HEADER,
     OBSOLETE_MARKER,
@@ -306,6 +307,8 @@ def _row_to_bare_entry(
     """
     if layout.context_col is not None and layout.obsolete_col is not None:
         context = row[layout.context_col] or None
+        if context == EMPTY_CONTEXT:
+            context = ""
         obsolete = bool(row[layout.obsolete_col])
     else:
         label = row[layout.label_col]

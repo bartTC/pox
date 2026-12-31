@@ -42,6 +42,11 @@ CONTEXT_HEADER = "Context (original)"
 OBSOLETE_HEADER = "Obsolete"
 OBSOLETE_MARKER = "obsolete"
 
+# What the hidden context column holds for an entry with an empty context
+# (msgctxt ""), which an empty cell couldn't tell from no context. A NUL can't
+# be part of a real context and is stored as the escape sequence _x0000_.
+EMPTY_CONTEXT = "\0"
+
 # Excel's "Text" number format
 TEXT_FORMAT = "@"
 
@@ -331,7 +336,7 @@ class SpreadsheetGenerator:
         data = []
         for i, m in enumerate(messages):
             metadata = [
-                (m.context, S.MSG_ID),
+                (EMPTY_CONTEXT if m.context == "" else m.context, S.MSG_ID),
                 (OBSOLETE_MARKER if m.obsolete else "", S.MSG_ID),
                 (m.tcomment, S.MSG_ID),
                 (m.comment, S.MSG_ID),
