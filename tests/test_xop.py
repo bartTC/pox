@@ -1,6 +1,7 @@
 """Tests for Excel-to-PO conversion (xop-convert) and roundtrip."""
 
 import argparse
+import zipfile
 from pathlib import Path
 
 import polib
@@ -1615,3 +1616,58 @@ msgstr "Erste"
     assert (
         f'Skipped row 5 of "{xlsx_path}": row 2 already has the message "One".' in err
     )
+
+
+# --- Sheets that Excel opened and saved ---------------------------------------
+#
+# Each is a sheet exported by pox-convert that Excel for Mac then opened and
+# saved, as a translator's Excel does: it rewrites the whole file, with shared
+# strings and its own styles. The first two are the legacy fixtures of those
+# versions, the last one was exported from the PO fixture next to it by the
+# code after 1.3.0, and holds what is hard to keep in a cell. Never regenerate
+# them without Excel.
+
+EXCEL_SAVED_SHEETS = [
+    pytest.param(
+        "excel_saved_v1.2.0_japanese.xlsx",
+        "plurals_japanese.po",
+        id="1.2.0-japanese",
+    ),
+    pytest.param("excel_saved_v1.3.0.xlsx", "entry_types.po", id="1.3.0"),
+    pytest.param("excel_saved_roundtrip.xlsx", "excel_roundtrip.po", id="current"),
+]
+
+# A literal _xHHHH_ in a text, see test_escape_lookalike_survives_excel()
+ESCAPE_LOOKALIKE = "Press _x000D_ now"
+
+
+@pytest.mark.parametrize(("xlsx", "po"), EXCEL_SAVED_SHEETS)
+def test_sheet_saved_by_excel_imports_like_the_source(
+    tmp_path: Path,
+    xlsx: str,
+    po: str,
+) -> None:
+    """What a translator's Excel saves imports to the catalog it came from."""
+    with zipfile.ZipFile(FIXTURES / xlsx) as archive:
+        assert b"Microsoft Macintosh Excel" in archive.read("docProps/app.xml")
+
+    source = polib.pofile(str(FIXTURES / po))
+    result = _import(tmp_path, FIXTURES / xlsx, source.metadata["Language"])
+    # The known exception has its own test below
+    known = {i for i, e in enumerate(source) if e.msgid == ESCAPE_LOOKALIKE}
+    assert [full_key(e) for i, e in enumerate(result) if i not in known] == [
+        full_key(e) for i, e in enumerate(source) if i not in known
+    ]
+    assert len(result) == len(source)
+    assert result.metadata == source.metadata
+    assert result.header == source.header
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="openpyxl drops the _x005F_ that marks a literal _xHHHH_ in Excel's files",
+)
+def test_escape_lookalike_survives_excel(tmp_path: Path) -> None:
+    """A text that spells out an escape sequence is not that character."""
+    result = _import(tmp_path, FIXTURES / "excel_saved_roundtrip.xlsx")
+    assert result.find(ESCAPE_LOOKALIKE) is not None
