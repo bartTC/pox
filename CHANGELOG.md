@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The comment above the PO header, usually the copyright and the translators,
+  survives the roundtrip. It is stored in a hidden "PO Header Comment" sheet.
+
 ### Changed
 
 - `import` skips a spreadsheet with a warning if an earlier one in the same
@@ -15,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `export` skips a PO file with a warning if one of its texts is longer than
   the 32,767 characters a spreadsheet cell can hold. Previously the text was
   cut off without notice.
+- The import always writes UTF-8 and now says so in `Content-Type`, also for
+  PO files that were exported from another charset.
+
 ### Fixed
 
 - Import could split a singular message into a plural entry and lose its

@@ -50,3 +50,5 @@ class SpreadsheetContext:
     plural_form_hints: dict[int, str] | None
     # The PO file's header fields, stored so the import can restore them
     metadata: dict[str, str] = field(default_factory=dict)
+    # The comment above the PO header
+    header_comment: str = ""

@@ -1,6 +1,7 @@
 """Convert Excel to PO files."""
 
 import argparse
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,7 @@ from pox.spreadsheet import (
     FLAGS_HEADER,
     OBSOLETE_HEADER,
     OBSOLETE_MARKER,
+    PO_HEADER_COMMENT_SHEET,
     PO_HEADER_SHEET,
     REFERENCES_HEADER,
     SOURCE_SINGULAR_HEADER,
@@ -27,6 +29,9 @@ from pox.spreadsheet import (
 from pox.styles import NOT_APPLICABLE_PATTERN, YELLOW
 from pox.utils import dedent
 from pox.warnings import ConversionError as E
+
+# The import always writes UTF-8, whatever the exported PO file was stored in
+CHARSET = re.compile(r"charset=[^\s;]+", re.IGNORECASE)
 
 # Headers of the visible context and source columns
 LABEL_HEADER = "Context"
@@ -181,6 +186,14 @@ def read_po_header(wb: Workbook) -> dict[str, str]:
         return {}
     rows = wb[PO_HEADER_SHEET].iter_rows(min_row=2, values_only=True)
     return {cell_text(key): cell_text(value) for key, value, *_ in rows if key}
+
+
+def read_po_header_comment(wb: Workbook) -> str:
+    """Return the comment above the PO header, if the export stored one."""
+    if PO_HEADER_COMMENT_SHEET not in wb.sheetnames:
+        return ""
+    rows = wb[PO_HEADER_COMMENT_SHEET].iter_rows(max_row=1, values_only=True)
+    return next((cell_text(row[0]) for row in rows if row), "")
 
 
 @dataclass(frozen=True)
@@ -418,6 +431,9 @@ class Excel2PoConverter(BaseConverter):
             "Content-Type": "text/plain; charset=UTF-8",
         }
         po.metadata["Language"] = language
+        if content_type := po.metadata.get("Content-Type"):
+            po.metadata["Content-Type"] = CHARSET.sub("charset=UTF-8", content_type)
+        po.header = read_po_header_comment(wb)
 
         rows = list(ws.iter_rows())
         if len(rows) <= 1:

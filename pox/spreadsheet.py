@@ -49,6 +49,10 @@ TEXT_FORMAT = "@"
 # properties would be simpler, but Excel limits their values to 255 characters.
 PO_HEADER_SHEET = "PO Header"
 
+# Hidden sheet holding the comment above the PO header in its first cell,
+# usually the copyright and the translators. Only there if the file has one.
+PO_HEADER_COMMENT_SHEET = "PO Header Comment"
+
 # Headers of hidden columns carrying the rest of each entry through the
 # roundtrip: "#" and "#." comments, "#:" references, and "#," flags.
 TCOMMENT_HEADER = "Translator Comment"
@@ -235,6 +239,14 @@ def add_po_header_sheet(wb: Workbook, metadata: dict[str, str]) -> None:
     for row_idx, (key, value) in enumerate(metadata.items(), start=2):
         ws.append([cell_value(key), cell_value(value)])
         keep_formulas_as_text(ws, row_idx)
+
+
+def add_po_header_comment_sheet(wb: Workbook, comment: str) -> None:
+    """Store the comment above the PO header in a hidden sheet for the import."""
+    ws = wb.create_sheet(PO_HEADER_COMMENT_SHEET)
+    ws.sheet_state = "hidden"
+    ws.append([cell_value(comment)])
+    keep_formulas_as_text(ws, 1)
 
 
 def apply_row_stripes(ws: Worksheet, data_start: int, data_end: int) -> None:
@@ -435,6 +447,8 @@ class SpreadsheetGenerator:
         format_as_text(ws, first_col=4, num_cols=num_translation_cols)
 
         add_po_header_sheet(wb, context.metadata)
+        if context.header_comment:
+            add_po_header_comment_sheet(wb, context.header_comment)
 
         # Write out the Excel spreadsheet and return its generated filename.
         path = self.output_path(filename, context)

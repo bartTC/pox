@@ -113,3 +113,21 @@ def test_bad_input_exits_without_traceback(
     assert exc.value.code == 1
     assert capsys.readouterr().err.startswith("❌")
     assert not list(tmp_path.glob("*.xlsx"))
+
+
+def test_header_comment_survives_cli_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The comment above the PO header comes back through export and import."""
+    monkeypatch.chdir(tmp_path)
+    content = (FIXTURES / "singular.po").read_text(encoding="utf-8")
+    comment = "# Translations of Demo\n# Jane Doe <jane@example.com>, 2026\n"
+    (tmp_path / "django.po").write_text(comment + content, encoding="utf-8")
+
+    _run(monkeypatch, "export", "django.po")
+    _run(monkeypatch, "import", "translations_de.xlsx", "-f", "{lang}_back.po")
+
+    source = polib.pofile(str(tmp_path / "django.po"))
+    result = polib.pofile(str(tmp_path / "de_back.po"))
+    assert source.header
+    assert result.header == source.header

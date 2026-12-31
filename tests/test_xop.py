@@ -1339,6 +1339,45 @@ def _options(
     )
 
 
+def test_non_utf8_po_comes_back_as_utf8(tmp_path: Path) -> None:
+    """The import writes UTF-8, so the header must not announce another charset."""
+    po_path = tmp_path / "latin1.po"
+    po_path.write_bytes(
+        'msgid ""\nmsgstr ""\n'
+        '"Content-Type: text/plain; charset=ISO-8859-1\\n"\n'
+        '"Language: de\\n"\n\n'
+        'msgid "Over"\nmsgstr "Über"\n'.encode("iso-8859-1"),
+    )
+    gen = SpreadsheetGenerator(outdir=tmp_path)
+    xlsx_path = gen.generate(filename="t_{lang}.xlsx", context=build_context(po_path))
+
+    result = _import(tmp_path, xlsx_path)
+    assert result.metadata["Content-Type"] == "text/plain; charset=UTF-8"
+    assert result.find("Over").msgstr == "Über"
+
+
+def test_header_comment_survives_roundtrip(tmp_path: Path) -> None:
+    """The comment above the PO header, with copyright and translators, is kept."""
+    header = "# Translations of Demo\n# Copyright (C) 2026 Jane\n#\n" + PO_HEADER
+    xlsx_path = _export(tmp_path, 'msgid "Hello"\nmsgstr "Hallo"\n', header)
+
+    wb = load_workbook(str(xlsx_path))
+    assert wb["PO Header Comment"].sheet_state == "hidden"
+    wb.close()
+
+    result = _import(tmp_path, xlsx_path)
+    assert result.header == "Translations of Demo\nCopyright (C) 2026 Jane\n"
+
+
+def test_po_without_header_comment_gets_no_sheet_for_it(tmp_path: Path) -> None:
+    """Most PO files have no such comment, and neither does what comes back."""
+    xlsx_path = _export(tmp_path, 'msgid "Hello"\nmsgstr "Hallo"\n')
+    wb = load_workbook(str(xlsx_path))
+    assert "PO Header Comment" not in wb.sheetnames
+    wb.close()
+    assert not _import(tmp_path, xlsx_path).header
+
+
 def test_spreadsheets_of_one_language_do_not_overwrite(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
