@@ -10,7 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Import could split a singular message into a plural entry and lose its
-  context when the first line of the source matched the context.
+  context when the first line of the source matched the context. The repair
+  of spreadsheets exported with 1.2.0 now only runs on those, and only on
+  rows that have a cell past the "Flags" column.
+- A plural entry in a spreadsheet exported with 1.2.0 for a language with a
+  single plural form was imported as an obsolete singular one if its source
+  cell had been edited.
 - A column inserted into the spreadsheet, for notes for example, shifted the
   columns the import reads. They are now found by their headers.
 - A row whose id cell was cleared was dropped on import.

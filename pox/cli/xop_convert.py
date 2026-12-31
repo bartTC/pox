@@ -28,6 +28,7 @@ from pox.utils import dedent
 LABEL_HEADER = "Context"
 SOURCE_HEADER = "Source Language"
 
+# The only release whose export shifted plural rows, see is_shifted_row()
 SHIFTED_ROWS_VERSION = "1.2.0"
 
 
@@ -60,25 +61,83 @@ def is_singular_row(cells: tuple, layout: "SheetLayout") -> bool:
     )
 
 
-def pop_unlabeled_singular(row: list[str], layout: "SheetLayout") -> str | None:
+def wraps_text(cell: object) -> bool:
+    """Return whether a cell still has the text wrapping the export gave it."""
+    alignment = getattr(cell, "alignment", None)
+    return bool(alignment and alignment.wrap_text)
+
+
+def is_shifted_row(cells: tuple, row: list[str], layout: "SheetLayout") -> bool:
     r"""
+    Return whether a row of a 1.2.0 sheet sits one column to the right.
+
+    See pop_unlabeled_singular() for how such rows came about. They are the
+    only ones with a cell past the "Flags" header, which holds their flags and,
+    like every cell the export wrote, wraps its text. With that cell and two
+    lines of source the row is shifted, even if the source was edited. A sheet
+    with nothing past "Flags" has no shifted rows at all.
+
+    An editor may have dropped the formatting or an empty flags cell. The row
+    then counts as shifted if its source starts with the value under "Context
+    (original)" and a newline, unless has_matching_context() says the value is
+    a real context.
+    """
+    context_col, flags_col = layout.context_col, layout.flags_col
+    if not layout.may_have_shifted_rows or context_col is None or flags_col is None:
+        return False
+    singular = row[context_col]
+    if not singular or len(cells) <= flags_col + 1:
+        return False
+    source = row[layout.source_col]
+    if wraps_text(cells[flags_col + 1]) and "\n" in source:
+        return True
+    if not source.startswith(f"{singular}\n"):
+        return False
+    return not has_matching_context(cells, row, layout, singular)
+
+
+def has_matching_context(
+    cells: tuple,
+    row: list[str],
+    layout: "SheetLayout",
+    value: str,
+) -> bool:
+    """
+    Tell a real context that matches the first source line from a singular.
+
+    The value is the one under "Context (original)". In a row that isn't
+    shifted, the visible context repeats it, or reads "obsolete" like the
+    value under "Obsolete". A shifted row can read "obsolete" in both places
+    too, if that is its real context, but then its translation isn't italic
+    as in obsolete rows.
+    """
+    marker = row[layout.obsolete_col] if layout.obsolete_col is not None else ""
+    label = row[layout.label_col]
+    if not marker:
+        return label == value
+    font = getattr(cells[layout.translation_col], "font", None)
+    return bool(marker == label == OBSOLETE_MARKER and font and font.italic)
+
+
+def pop_unlabeled_singular(
+    cells: tuple,
+    row: list[str],
+    layout: "SheetLayout",
+) -> str | None:
+    """
     Repair a plural row exported by 1.2.0 for a language with one plural form.
 
     That version left out the header of the singular-source column in such
     sheets but still wrote the value, so in plural rows every hidden value sits
     one column to the right of its header and the singular msgid sits under
-    "Context (original)". After checking the metadata, confirm that the source
-    starts with this value and a newline, then remove it to realign the row.
+    "Context (original)". The value is removed from the row, which puts the
+    rest back under their headers, and returned.
 
     Return None for every other row, which is left as it is.
     """
-    if layout.singular_col is not None or layout.context_col is None:
+    if layout.context_col is None or not is_shifted_row(cells, row, layout):
         return None
-    singular = row[layout.context_col]
-    if not singular or not row[2].startswith(f"{singular}\n"):
-        return None
-    del row[layout.context_col]
-    return singular
+    return row.pop(layout.context_col)
 
 
 def cell_text(value: object) -> str:
@@ -146,7 +205,7 @@ class SheetLayout:
     flags_col: int | None
     width: int
     # Whether plural rows may sit one column to the right of their headers,
-    # see pop_unlabeled_singular().
+    # see is_shifted_row().
     may_have_shifted_rows: bool = False
 
     @classmethod
@@ -188,28 +247,6 @@ class SheetLayout:
         )
 
 
-def _has_matching_context(cells: tuple, row: list[str], layout: SheetLayout) -> bool:
-    """Tell a real context matching the first line from a shifted 1.2.0 row."""
-    if layout.context_col is None or layout.obsolete_col is None:
-        return False
-    # A shifted row has a flags cell past the last header. Even empty
-    # flags have text wrapping, unlike a stripe past a singular row.
-    if layout.flags_col is not None and layout.flags_col + 1 < len(cells):
-        extra = cells[layout.flags_col + 1]
-        if extra.value or (extra.alignment and extra.alignment.wrap_text):
-            return False
-
-    # A spreadsheet editor may have dropped the empty trailing cell.
-    # Check the visible context against the hidden values as well.
-    marker = row[layout.obsolete_col]
-    if not marker:
-        return bool(row[1]) and row[1] == row[layout.context_col]
-    # A real context named "obsolete" doesn't italicize the translation.
-    return bool(
-        marker == row[1] == OBSOLETE_MARKER and cells[3].font and cells[3].font.italic
-    )
-
-
 def row_to_entry(cells: tuple, layout: SheetLayout) -> polib.POEntry | None:
     """
     Build a PO entry from a sheet row, or return None for a row without source.
@@ -222,9 +259,7 @@ def row_to_entry(cells: tuple, layout: SheetLayout) -> polib.POEntry | None:
     if not row[layout.source_col]:
         return None
 
-    unlabeled_singular = None
-    if layout.may_have_shifted_rows and not _has_matching_context(cells, row, layout):
-        unlabeled_singular = pop_unlabeled_singular(row, layout)
+    unlabeled_singular = pop_unlabeled_singular(cells, row, layout)
     row += [""] * (layout.width - len(row))
 
     entry = _row_to_bare_entry(cells, row, layout, unlabeled_singular)

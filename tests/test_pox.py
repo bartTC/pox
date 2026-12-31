@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
+import pox
 from pox.spreadsheet import (
     SpreadsheetGenerator,
     format_references,
@@ -116,6 +117,14 @@ def test_custom_properties(singular_xlsx: Path) -> None:
             lang_prop = prop.value
     assert lang_prop == "de"
     wb.close()
+
+
+def test_version_property(singular_xlsx: Path) -> None:
+    """The import tells sheets of older versions apart by this property."""
+    wb = load_workbook(str(singular_xlsx))
+    props = {prop.name: prop.value for prop in wb.custom_doc_props.props}
+    wb.close()
+    assert props["PoxConvert"] == pox.__version__
 
 
 def test_plural_columns(plurals_xlsx: Path) -> None:

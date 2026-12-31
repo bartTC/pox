@@ -7,9 +7,10 @@ import polib
 import pytest
 from openpyxl import Workbook, load_workbook
 from openpyxl.packaging.custom import CustomPropertyList, StringProperty
+from openpyxl.styles import Alignment, Font
 
 from pox.base import ConverterError
-from pox.cli.xop_convert import Excel2PoConverter
+from pox.cli.xop_convert import Excel2PoConverter, SheetLayout
 from pox.spreadsheet import SpreadsheetGenerator
 
 from .conftest import FIXTURES, build_context, entry_key
@@ -721,6 +722,17 @@ msgstr ""
 """
 
 
+def _set_version(wb: Workbook, version: str | None) -> None:
+    """Change or remove the version of the export a workbook claims to be from."""
+    props = CustomPropertyList()
+    for prop in wb.custom_doc_props.props:
+        if prop.name != "PoxConvert":
+            props.append(prop)
+    if version is not None:
+        props.append(StringProperty(name="PoxConvert", value=version))
+    wb.custom_doc_props = props
+
+
 def full_key(e: polib.POEntry) -> tuple:
     """Return entry_key() plus the comments, references and flags."""
     return (*entry_key(e), e.comment, e.tcomment, list(e.occurrences), list(e.flags))
@@ -1047,7 +1059,11 @@ def test_shifted_sheet_multiline_singular(tmp_path: Path) -> None:
     assert plural.msgid_plural == "%d apples"
 
 
-def test_current_sheet_is_never_repaired(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", ["1.1.0", "1.2.1", "1.3.0", "2.0.0"])
+def test_sheet_of_another_version_is_never_repaired(
+    tmp_path: Path,
+    version: str,
+) -> None:
     """Only 1.2.0 shifted rows, so sheets of other versions are left alone."""
     content = """msgctxt "Total"
 msgid "Total\\n%d files"
@@ -1055,9 +1071,12 @@ msgstr "合計\\n%d個のファイル"
 """
     xlsx_path = _export(tmp_path, content, JA_HEADER)
     wb = load_workbook(str(xlsx_path))
-    # The translator touched the visible context, so the row no longer
-    # looks aligned and only the version tells it apart from a shifted one.
-    wb.worksheets[0]["B2"].value = "Sum"
+    _set_version(wb, version)
+    ws = wb.worksheets[0]
+    # The translator changed the visible context and took notes in a column
+    # past "Flags". Only the version tells the row from a shifted one.
+    ws["B2"].value = "Sum"
+    ws.cell(row=2, column=ws.max_column + 1).value = "Ask Yuki"
     wb.save(str(xlsx_path))
     wb.close()
 
@@ -1097,6 +1116,210 @@ def test_shifted_sheet_with_translation_filled_in(tmp_path: Path) -> None:
     entry = _import(tmp_path, xlsx_path, "ja").find("%d day")
     assert entry.msgid_plural == "%d days"
     assert entry.msgstr_plural == {0: "%d日"}
+
+
+MATCHING_CONTEXT_PO = """# Keep the line break
+#: ui.py:84
+#, python-format
+msgctxt "Total"
+msgid "Total\\n%d files"
+msgstr "合計\\n%d個のファイル"
+
+#~ msgctxt "Archive"
+#~ msgid "Archive\\nOld files"
+#~ msgstr "過去のファイル"
+"""
+
+
+@pytest.mark.parametrize("version", ["1.2.0", None], ids=["1.2.0", "no-version"])
+@pytest.mark.parametrize(
+    "visible_context",
+    ["Total", "Sum", None],
+    ids=["untouched", "edited", "cleared"],
+)
+@pytest.mark.parametrize("header", [PO_HEADER, JA_HEADER], ids=["de", "ja"])
+def test_sheet_without_plural_entries_is_never_repaired(
+    tmp_path: Path,
+    version: str | None,
+    visible_context: str | None,
+    header: str,
+) -> None:
+    """Without a column past "Flags" no row is shifted, whatever it looks like."""
+    xlsx_path = _export(tmp_path, MATCHING_CONTEXT_PO, header)
+    wb = load_workbook(str(xlsx_path))
+    _set_version(wb, version)
+    wb.worksheets[0]["B2"].value = visible_context
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    lang = "ja" if header == JA_HEADER else "de"
+    po = _import(tmp_path, xlsx_path, lang)
+    source = polib.pofile(header + MATCHING_CONTEXT_PO)
+    assert [full_key(e) for e in po] == [full_key(e) for e in source]
+
+
+def test_shifted_sheet_obsolete_multiline_singular(tmp_path: Path) -> None:
+    """An obsolete row whose context matches its first line is left alone."""
+    xlsx_path = tmp_path / "obsolete_ja.xlsx"
+    wb = load_workbook(str(SHIFTED_XLSX))
+    ws = wb.worksheets[0]
+    row = next(r for r in ws.iter_rows(min_row=2) if r[2].value == "Open")
+    # What the export writes for an obsolete entry with the context "button"
+    row[1].value = row[5].value = "obsolete"
+    row[2].value = "button\nOpen"
+    row[3].font = Font(italic=True)
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    po = _import(tmp_path, xlsx_path, "ja")
+    entry = po.find("button\nOpen", include_obsolete_entries=True)
+    assert entry_key(entry) == ("button", "button\nOpen", "", "開く", {}, True)
+
+
+def test_shifted_sheet_context_named_obsolete(tmp_path: Path) -> None:
+    """A shifted row with the context "obsolete" isn't taken for an obsolete one."""
+    xlsx_path = tmp_path / "context_ja.xlsx"
+    wb = load_workbook(str(SHIFTED_XLSX))
+    ws = wb.worksheets[0]
+    row = next(r for r in ws.iter_rows(min_row=2) if r[1].value == "inbox")
+    # The real context sits under "Obsolete" in a shifted row
+    row[1].value = row[5].value = "obsolete"
+    # An editor dropped the empty flags cell past the header
+    row[-1].alignment = Alignment()
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    entry = _import(tmp_path, xlsx_path, "ja").find("%d message")
+    assert (entry.msgctxt, entry.msgid_plural) == ("obsolete", "%d messages")
+    assert not entry.obsolete
+
+
+@pytest.mark.parametrize(
+    ("translations", "expected"),
+    [
+        pytest.param(["Translation"], True, id="one-form"),
+        pytest.param(
+            ["Translation (Singular)", "Translation (Plural)"],
+            False,
+            id="two-forms",
+        ),
+    ],
+)
+def test_only_single_form_sheets_can_have_shifted_rows(
+    translations: list[str],
+    *,
+    expected: bool,
+) -> None:
+    """1.2.0 left the singular header out only with a single translation column."""
+    header = ["id", "Context", "Source Language", *translations]
+    header += ["Context (original)", "Obsolete", "Flags", None]
+    layout = SheetLayout.from_header(header, version="1.2.0")
+    assert layout.may_have_shifted_rows is expected
+
+
+def test_shifted_sheet_with_edited_source(tmp_path: Path) -> None:
+    """An edited source is kept whole as the plural, as in current sheets."""
+    xlsx_path = tmp_path / "edited_ja.xlsx"
+    wb = load_workbook(str(SHIFTED_XLSX))
+    ws = wb.worksheets[0]
+    row = next(r for r in ws.iter_rows(min_row=2) if r[1].value == "inbox")
+    row[2].value = "%d msg\n%d messages"
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    po = _import(tmp_path, xlsx_path, "ja")
+    entry = po.find("%d message")
+    assert entry_key(entry) == (
+        "inbox",
+        "%d message",
+        "%d msg\n%d messages",
+        "",
+        {0: "%d件のメッセージ"},
+        False,
+    )
+    assert entry.tcomment == "Keep it short"
+    assert len(po) == len(polib.pofile(str(JAPANESE_PO)))
+
+
+@pytest.mark.parametrize("version", ["1.2.0", None], ids=["1.2.0", "no-version"])
+def test_shifted_sheet_without_formatting(tmp_path: Path, version: str | None) -> None:
+    """A 1.2.0 sheet that an editor stripped of its formatting is repaired."""
+    xlsx_path = tmp_path / "plain_ja.xlsx"
+    wb = load_workbook(str(SHIFTED_XLSX))
+    _set_version(wb, version)
+    for row in wb.worksheets[0].iter_rows(min_row=2):
+        for cell in row:
+            cell.alignment = Alignment()
+            cell.font = Font()
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    source = polib.pofile(str(JAPANESE_PO))
+    result = _import(tmp_path, xlsx_path, "ja")
+    assert [full_key(e) for e in result] == [full_key(e) for e in source]
+
+
+def test_shifted_sheet_with_values_moved_between_rows(tmp_path: Path) -> None:
+    """Sorting the values leaves the formatting behind, which must not mislead."""
+    xlsx_path = tmp_path / "sorted_ja.xlsx"
+    wb = load_workbook(str(SHIFTED_XLSX))
+    ws = wb.worksheets[0]
+    values = [[c.value for c in row] for row in ws.iter_rows(min_row=2)]
+    for row, new_values in zip(ws.iter_rows(min_row=2), reversed(values), strict=True):
+        for cell, value in zip(row, new_values, strict=True):
+            cell.value = value
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    source = polib.pofile(str(JAPANESE_PO))
+    result = _import(tmp_path, xlsx_path, "ja")
+    assert sorted((full_key(e) for e in result), key=repr) == sorted(
+        (full_key(e) for e in source),
+        key=repr,
+    )
+
+
+# --- Sheets as released versions wrote them ----------------------------------
+#
+# Exported with the pox-convert release in the file name, from the PO fixture
+# next to it, and never regenerated. The other tests export with the current
+# code, so only these show that sheets already out there still import.
+
+RELEASED_SHEETS = [
+    pytest.param("legacy_v1.2.0.xlsx", "entry_types.po", "1.2.0", id="1.2.0"),
+    pytest.param(
+        "legacy_v1.2.0_japanese.xlsx",
+        "plurals_japanese.po",
+        "1.2.0",
+        id="1.2.0-japanese",
+    ),
+    pytest.param("legacy_v1.3.0.xlsx", "entry_types.po", "1.3.0", id="1.3.0"),
+    pytest.param(
+        "legacy_v1.3.0_japanese.xlsx",
+        "plurals_japanese.po",
+        "1.3.0",
+        id="1.3.0-japanese",
+    ),
+]
+
+
+@pytest.mark.parametrize(("xlsx", "po", "version"), RELEASED_SHEETS)
+def test_released_sheet_imports_like_the_source(
+    tmp_path: Path,
+    xlsx: str,
+    po: str,
+    version: str,
+) -> None:
+    """A sheet from a released version imports to the catalog it came from."""
+    wb = load_workbook(str(FIXTURES / xlsx))
+    props = {p.name: p.value for p in wb.custom_doc_props.props}
+    wb.close()
+    assert props["PoxConvert"] == version
+
+    source = polib.pofile(str(FIXTURES / po))
+    result = _import(tmp_path, FIXTURES / xlsx, source.metadata["Language"])
+    assert [full_key(e) for e in result] == [full_key(e) for e in source]
+    assert result.metadata == source.metadata
 
 
 def test_row_with_cleared_id_is_imported(tmp_path: Path) -> None:
