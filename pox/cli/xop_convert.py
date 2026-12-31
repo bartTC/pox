@@ -24,11 +24,14 @@ from pox.spreadsheet import (
 from pox.styles import NOT_APPLICABLE_PATTERN, YELLOW
 from pox.utils import dedent
 
-# The only release whose export shifted plural rows, see pop_unlabeled_singular()
+# Headers of the visible context and source columns
+LABEL_HEADER = "Context"
+SOURCE_HEADER = "Source Language"
+
 SHIFTED_ROWS_VERSION = "1.2.0"
 
 
-def is_singular_row(cells: tuple, num_translation_cols: int) -> bool:
+def is_singular_row(cells: tuple, layout: "SheetLayout") -> bool:
     """
     Return whether a row holds a singular message, judging by its cells alone.
 
@@ -44,13 +47,16 @@ def is_singular_row(cells: tuple, num_translation_cols: int) -> bool:
     plural rows either a value in every plural cell or the yellow "empty" fill,
     so extra cells that are all blank and not yellow belong to a singular row.
     """
-    if num_translation_cols == 1:
+    if layout.num_translation_cols == 1:
         return True
-    extra = cells[4 : 3 + num_translation_cols]
-    if any(c.fill.fill_type == NOT_APPLICABLE_PATTERN for c in extra):
+    first = layout.translation_col + 1
+    extra = cells[first : first + layout.num_translation_cols - 1]
+    # A cell that was never written has no fill at all
+    fills = [c.fill for c in extra if c.fill]
+    if any(fill.fill_type == NOT_APPLICABLE_PATTERN for fill in fills):
         return True
     return all(not c.value for c in extra) and not any(
-        c.fill.fgColor.rgb == YELLOW for c in extra
+        fill.fgColor.rgb == YELLOW for fill in fills
     )
 
 
@@ -119,6 +125,11 @@ class SheetLayout:
     """Where each kind of value lives in a translations sheet."""
 
     # Columns: id, Context, Source Language, Translation, [extra plural cols...]
+    # They are found by their headers, so a column a translator inserted for
+    # notes doesn't shift them. Sheets with other headers use these positions.
+    label_col: int
+    source_col: int
+    translation_col: int
     num_translation_cols: int
     # Holds the singular msgid of plural rows and is empty in singular rows.
     # Exports before this column existed only carry the plural msgid, and
@@ -152,17 +163,20 @@ class SheetLayout:
         def find(name: str) -> int | None:
             return header.index(name) if name in header else None
 
-        num_translation_cols = sum(
-            1 for h in header[3:] if h and str(h).startswith("Translation")
-        )
+        translations = [
+            i for i, h in enumerate(header) if h and str(h).startswith("Translation")
+        ]
         singular_col = find(SOURCE_SINGULAR_HEADER)
         return cls(
             may_have_shifted_rows=(
                 version in {None, SHIFTED_ROWS_VERSION}
                 and singular_col is None
-                and num_translation_cols == 1
+                and len(translations) == 1
             ),
-            num_translation_cols=num_translation_cols,
+            label_col=find(LABEL_HEADER) or 1,
+            source_col=find(SOURCE_HEADER) or 2,
+            translation_col=translations[0] if translations else 3,
+            num_translation_cols=len(translations),
             singular_col=singular_col,
             context_col=find(CONTEXT_HEADER),
             obsolete_col=find(OBSOLETE_HEADER),
@@ -197,11 +211,15 @@ def _has_matching_context(cells: tuple, row: list[str], layout: SheetLayout) -> 
 
 
 def row_to_entry(cells: tuple, layout: SheetLayout) -> polib.POEntry | None:
-    """Build a PO entry from a sheet row, or return None for a blank row."""
+    """
+    Build a PO entry from a sheet row, or return None for a row without source.
+
+    The id isn't needed: a row whose id a translator cleared is still an entry.
+    """
     row = [cell_text(c.value) for c in cells]
     # Hand-edited sheets can have rows shorter than the header
     row += [""] * (layout.width - len(row))
-    if not row[0]:
+    if not row[layout.source_col]:
         return None
 
     unlabeled_singular = None
@@ -238,18 +256,20 @@ def _row_to_bare_entry(
         context = row[layout.context_col] or None
         obsolete = bool(row[layout.obsolete_col])
     else:
-        obsolete = row[1] == OBSOLETE_MARKER
-        context = None if obsolete else row[1] or None
-    msgid = row[2]
+        label = row[layout.label_col]
+        obsolete = label == OBSOLETE_MARKER
+        context = None if obsolete else label or None
+    msgid = row[layout.source_col]
 
     n = layout.num_translation_cols
+    first = layout.translation_col
     if layout.singular_col is not None:
         singular: str | None = row[layout.singular_col]
         is_plural = bool(singular)
     elif unlabeled_singular:
         singular, is_plural = unlabeled_singular, True
     else:
-        singular, is_plural = None, not is_singular_row(cells, n)
+        singular, is_plural = None, not is_singular_row(cells, layout)
 
     if is_plural:
         msgid, msgid_plural = split_plural_source(msgid, singular)
@@ -259,12 +279,12 @@ def _row_to_bare_entry(
             msgctxt=context,
             obsolete=obsolete,
         )
-        entry.msgstr_plural = {pi: row[3 + pi] for pi in range(n)}
+        entry.msgstr_plural = {pi: row[first + pi] for pi in range(n)}
         return entry
 
     return polib.POEntry(
         msgid=msgid,
-        msgstr=row[3],
+        msgstr=row[first],
         msgctxt=context,
         obsolete=obsolete,
     )

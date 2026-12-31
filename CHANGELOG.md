@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Import could split a singular message into a plural entry and lose its
   context when the first line of the source matched the context.
+- A column inserted into the spreadsheet, for notes for example, shifted the
+  columns the import reads. They are now found by their headers.
+- A row whose id cell was cleared was dropped on import.
 
 ## [1.3.0] - 2026-12-29
 

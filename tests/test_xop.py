@@ -1097,3 +1097,94 @@ def test_shifted_sheet_with_translation_filled_in(tmp_path: Path) -> None:
     entry = _import(tmp_path, xlsx_path, "ja").find("%d day")
     assert entry.msgid_plural == "%d days"
     assert entry.msgstr_plural == {0: "%d日"}
+
+
+def test_row_with_cleared_id_is_imported(tmp_path: Path) -> None:
+    """The id is only there for the translator; without it the entry stays."""
+    xlsx_path = _export(
+        tmp_path, 'msgid "One"\nmsgstr "1"\n\nmsgid "Two"\nmsgstr "2"\n'
+    )
+    wb = load_workbook(str(xlsx_path))
+    wb.worksheets[0]["A3"].value = None
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    assert [(e.msgid, e.msgstr) for e in _import(tmp_path, xlsx_path)] == [
+        ("One", "1"),
+        ("Two", "2"),
+    ]
+
+
+def test_row_without_source_is_skipped(tmp_path: Path) -> None:
+    """A row with an id but no source would become a second PO header."""
+    xlsx_path = _export(
+        tmp_path, 'msgid "One"\nmsgstr "1"\n\nmsgid "Two"\nmsgstr "2"\n'
+    )
+    wb = load_workbook(str(xlsx_path))
+    wb.worksheets[0]["C2"].value = None
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    assert [e.msgid for e in _import(tmp_path, xlsx_path)] == ["Two"]
+
+
+@pytest.mark.parametrize(
+    "position",
+    [
+        pytest.param(2, id="before-context"),
+        pytest.param(3, id="before-source"),
+        pytest.param(4, id="before-translation"),
+    ],
+)
+@pytest.mark.parametrize("header", [PO_HEADER, JA_HEADER], ids=["de", "ja"])
+def test_inserted_column_does_not_shift_the_others(
+    tmp_path: Path,
+    position: int,
+    header: str,
+) -> None:
+    """A column a translator adds for notes isn't taken for another one."""
+    content = (
+        COMMENTED_PO
+        + """
+msgctxt "menu"
+msgid "%d file"
+msgid_plural "%d files"
+msgstr[0] "eins"
+"""
+    )
+    if header == PO_HEADER:
+        content += 'msgstr[1] "viele"\n'
+    xlsx_path = _export(tmp_path, content, header)
+    wb = load_workbook(str(xlsx_path))
+    ws = wb.worksheets[0]
+    ws.insert_cols(position)
+    ws.cell(row=1, column=position).value = "Notes"
+    for row in range(2, ws.max_row + 1):
+        ws.cell(row=row, column=position).value = "Ask Yuki"
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    lang = "ja" if header == JA_HEADER else "de"
+    result = _import(tmp_path, xlsx_path, lang)
+    source = polib.pofile(header + content)
+    assert [full_key(e) for e in result] == [
+        (*full_key(e)[:-1], [f for f in e.flags if f != "fuzzy"]) for e in source
+    ]
+
+
+def test_inserted_column_in_a_sheet_without_hidden_columns(tmp_path: Path) -> None:
+    """Sheets from 1.1.0 read context and obsolete state from the visible column."""
+    xlsx_path = tmp_path / "notes_de.xlsx"
+    wb = load_workbook(str(LEGACY_XLSX))
+    ws = wb.worksheets[0]
+    ws.insert_cols(2)
+    ws.cell(row=1, column=2).value = "Notes"
+    for row in range(2, ws.max_row + 1):
+        ws.cell(row=row, column=2).value = "Ask Yuki"
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    expected = _import(tmp_path, LEGACY_XLSX)
+    result = _import(tmp_path, xlsx_path)
+    assert [entry_key(e) for e in result] == [entry_key(e) for e in expected]
+    assert {e.msgid: e.msgctxt for e in result}["Open"] == "adjective"
