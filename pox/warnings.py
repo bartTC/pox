@@ -21,6 +21,10 @@ class ConversionError(enum.Enum):
     )
     OUTPUT_DIR_DOES_NOT_EXIST = 'The  output directory "{outdir}" does not exist '
     NO_LANGUAGE = 'The po file "{p}" has no "Language" set in it\'s metadata.'
+    TEXT_TOO_LONG = (
+        'Skipped "{p}": the text starting with "{start}" is longer than the '
+        "{limit} characters a spreadsheet cell can hold."
+    )
 
 
 class ConversionErrorDescription(enum.Enum):

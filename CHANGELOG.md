@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `export` skips a PO file with a warning if one of its texts is longer than
+  the 32,767 characters a spreadsheet cell can hold. Previously the text was
+  cut off without notice.
 ### Fixed
 
 - Import could split a singular message into a plural entry and lose its
@@ -16,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A plural entry in a spreadsheet exported with 1.2.0 for a language with a
   single plural form was imported as an obsolete singular one if its source
   cell had been edited.
+- Carriage returns in a text were lost in the roundtrip, and other control
+  characters made the export crash.
 - A column inserted into the spreadsheet, for notes for example, shifted the
   columns the import reads. They are now found by their headers.
 - A row whose id cell was cleared was dropped on import.

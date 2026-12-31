@@ -8,8 +8,10 @@ from openpyxl import load_workbook
 import pox
 from pox.spreadsheet import (
     SpreadsheetGenerator,
+    escape_cell_text,
     format_references,
     parse_references,
+    unescape_cell_text,
 )
 
 from .conftest import FIXTURES, build_context
@@ -125,6 +127,23 @@ def test_version_property(singular_xlsx: Path) -> None:
     props = {prop.name: prop.value for prop in wb.custom_doc_props.props}
     wb.close()
     assert props["PoxConvert"] == pox.__version__
+
+
+@pytest.mark.parametrize(
+    ("text", "stored"),
+    [
+        pytest.param("plain\ttext\n", "plain\ttext\n", id="tab-and-newline-stay"),
+        pytest.param("a\r\nb", "a_x000D_\nb", id="carriage-return"),
+        pytest.param("\x00\x1f", "_x0000__x001F_", id="control-characters"),
+        pytest.param("_x000D_", "_x005F_x000D_", id="escape-lookalike"),
+        pytest.param("_x005F_", "_x005F_x005F_", id="escaped-underscore-lookalike"),
+        pytest.param("_xyz1_ _x12_", "_xyz1_ _x12_", id="not-an-escape"),
+    ],
+)
+def test_cell_text_escaping(text: str, stored: str) -> None:
+    """Text is stored the way the file format writes what a cell can't hold."""
+    assert escape_cell_text(text) == stored
+    assert unescape_cell_text(stored) == text
 
 
 def test_plural_columns(plurals_xlsx: Path) -> None:

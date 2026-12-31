@@ -17,10 +17,17 @@ from pox.datastructures import (
     SpreadsheetContext,
 )
 from pox.plurals import get_plural_hints
-from pox.spreadsheet import SpreadsheetGenerator
+from pox.spreadsheet import (
+    MAX_CELL_LENGTH,
+    CellTooLongError,
+    SpreadsheetGenerator,
+)
 from pox.utils import dedent
 from pox.warnings import ConversionError as E
 from pox.warnings import ConversionErrorDescription as D
+
+# How much of a text that is too long for a cell the warning quotes
+TEXT_PREVIEW_LENGTH = 40
 
 
 def collect_messages(pofile: polib.POFile, *, skip_fuzzy: bool) -> list[Message]:
@@ -166,7 +173,17 @@ class Po2ExcelConverter(BaseConverter):
             return
         self.outputs[out] = path
 
-        filename = xlsx.generate(filename=self.options.filename, context=context)
+        try:
+            filename = xlsx.generate(filename=self.options.filename, context=context)
+        except CellTooLongError as e:
+            self.warning(
+                E.TEXT_TOO_LONG.value.format(
+                    p=path,
+                    start=str(e)[:TEXT_PREVIEW_LENGTH],
+                    limit=MAX_CELL_LENGTH,
+                ),
+            )
+            return
 
         self.ok(f"Created {filename}")
 

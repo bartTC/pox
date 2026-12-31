@@ -269,3 +269,39 @@ def test_empty_po_exports_header_only(tmp_path: Path) -> None:
     conv = _converter(tmp_path, str(po_path))
     asyncio.run(conv.run())
     assert _exported_msgids(tmp_path / "de.xlsx") == []
+
+
+def _po_with(tmp_path: Path, entries: str, language: str = "de") -> Path:
+    po_path = tmp_path / "input.po"
+    po_path.write_text(
+        'msgid ""\nmsgstr ""\n'
+        '"Content-Type: text/plain; charset=UTF-8\\n"\n'
+        f'"Language: {language}\\n"\n\n{entries}',
+        encoding="utf-8",
+    )
+    return po_path
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        pytest.param(f'msgid "{"x" * 32768}"\nmsgstr ""\n', id="msgid"),
+        pytest.param(f'msgid "a"\nmsgstr "{"x" * 32768}"\n', id="msgstr"),
+        pytest.param(
+            f'msgid "{"x" * 20000}"\nmsgid_plural "{"y" * 20000}"\n'
+            'msgstr[0] ""\nmsgstr[1] ""\n',
+            id="both-plural-sources-in-one-cell",
+        ),
+        pytest.param(f'# {"x" * 32768}\nmsgid "a"\nmsgstr ""\n', id="comment"),
+    ],
+)
+def test_text_too_long_for_a_cell_skips_the_file(
+    tmp_path: Path,
+    entries: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A spreadsheet would cut the text off, so none is written."""
+    conv = _converter(tmp_path, str(_po_with(tmp_path, entries)))
+    asyncio.run(conv.run())
+    assert not list(tmp_path.glob("*.xlsx"))
+    assert "is longer than the 32767 characters" in capsys.readouterr().err

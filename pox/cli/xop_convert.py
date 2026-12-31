@@ -20,6 +20,7 @@ from pox.spreadsheet import (
     SOURCE_SINGULAR_HEADER,
     TCOMMENT_HEADER,
     parse_references,
+    unescape_cell_text,
 )
 from pox.styles import NOT_APPLICABLE_PATTERN, YELLOW
 from pox.utils import dedent
@@ -145,11 +146,11 @@ def cell_text(value: object) -> str:
     Return a cell value as the text the translator typed.
 
     Excel stores input like "42" or "3.5" as a number, but PO entries need
-    strings.
+    strings. Characters a cell can't hold come back from their _xHHHH_ form.
     """
     if value is None:
         return ""
-    return str(value)
+    return unescape_cell_text(str(value))
 
 
 def split_plural_source(source: str, singular: str | None) -> tuple[str, str]:

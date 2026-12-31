@@ -1,5 +1,6 @@
 """Spreadsheet generation for pox."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,47 @@ METADATA_HEADERS = (
     REFERENCES_HEADER,
     FLAGS_HEADER,
 )
+
+
+# Excel's limit for the text of one cell. openpyxl cuts longer text off.
+MAX_CELL_LENGTH = 32767
+
+# A carriage return doesn't survive in a cell and other control characters
+# aren't allowed in one. The file format writes them as _xHHHH_, and a literal
+# _xHHHH_ with its first underscore written as _x005F_. Once Excel has saved
+# the sheet, openpyxl drops that _x005F_ on reading, so a literal _xHHHH_ then
+# comes back as the character it names.
+ESCAPE_SEQUENCE = re.compile(r"_x([0-9A-Fa-f]{4})_")
+UNSTORABLE_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f]")
+
+
+class CellTooLongError(ValueError):
+    """A text is longer than a spreadsheet cell can hold."""
+
+
+def escape_cell_text(text: str) -> str:
+    """
+    Return the text as it can be stored in a cell.
+
+    Raises:
+        CellTooLongError: If the text doesn't fit into a cell.
+
+    """
+    text = ESCAPE_SEQUENCE.sub(lambda m: f"_x005F{m.group()}", text)
+    text = UNSTORABLE_CHARACTERS.sub(lambda m: f"_x{ord(m.group()):04X}_", text)
+    if len(text) > MAX_CELL_LENGTH:
+        raise CellTooLongError(text)
+    return text
+
+
+def unescape_cell_text(text: str) -> str:
+    """Return the text a cell written with escape_cell_text() stands for."""
+    return ESCAPE_SEQUENCE.sub(lambda m: chr(int(m.group(1), 16)), text)
+
+
+def cell_value(value: object) -> object:
+    """Return a value as it is written to a cell."""
+    return escape_cell_text(value) if isinstance(value, str) else value
 
 
 def count_translation_columns(
@@ -191,7 +233,7 @@ def add_po_header_sheet(wb: Workbook, metadata: dict[str, str]) -> None:
     ws.sheet_state = "hidden"
     ws.append(["Field", "Value"])
     for row_idx, (key, value) in enumerate(metadata.items(), start=2):
-        ws.append([key, value])
+        ws.append([cell_value(key), cell_value(value)])
         keep_formulas_as_text(ws, row_idx)
 
 
@@ -359,7 +401,7 @@ class SpreadsheetGenerator:
         )
 
         for row_idx, row in enumerate(data, start=1):
-            ws.append([cell[0] for cell in row])
+            ws.append([cell_value(cell[0]) for cell in row])
             apply_styles(ws, row_idx, row)
             keep_formulas_as_text(ws, row_idx)
 

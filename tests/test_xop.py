@@ -392,6 +392,10 @@ def test_hatched_cell_with_text_stays_singular(tmp_path: Path) -> None:
         pytest.param("Hello", "שלום", id="rtl"),
         pytest.param("+49 phone", "-minus", id="leading-plus-minus"),
         pytest.param("x" * 5000, "y" * 5000, id="long-text"),
+        pytest.param("x" * 32767, "y" * 32767, id="longest-text-a-cell-holds"),
+        pytest.param("One\r\nTwo", "Eins\r\nZwei", id="carriage-return"),
+        pytest.param("Bell\x07", "Form\x0cfeed\x0b", id="control-characters"),
+        pytest.param("Press _x000D_ now", "_x005F_ and _x000A_", id="escape-lookalike"),
     ],
 )
 def test_text_survives_roundtrip(tmp_path: Path, msgid: str, msgstr: str) -> None:
