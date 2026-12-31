@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `import` ended in a traceback for a missing or broken spreadsheet and for
   a spreadsheet without a translation column, and both commands for a
   filename with an unknown variable. They now exit with a message.
+- `export` crashed on a `Plural-Forms` formula that divides by zero or is
+  nested too deeply, and hung on a header announcing millions of forms.
 
 ## [1.3.0] - 2026-12-29
 

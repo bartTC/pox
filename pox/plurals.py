@@ -19,6 +19,10 @@ RE_PLURAL_COUNT = re.compile(r"nplurals=(?P<num>\d+);")
 
 MAX_RANGE_PARTS = 2
 
+# The most plural forms a language has (Arabic). A header announcing more is
+# broken and must not produce that many hints.
+MAX_PLURAL_FORMS = 6
+
 
 def _format_values(values: list[int], *, has_more: bool) -> str:
     """Collapse consecutive integers into range notation: [1,2,3,5] → '1-3, 5'."""
@@ -38,6 +42,11 @@ def _format_values(values: list[int], *, has_more: bool) -> str:
     if truncated:
         result += ", ..."
     return result
+
+
+def _numbered_forms(num: int) -> dict[int, str]:
+    """Return hints that only number the forms, for a formula we can't read."""
+    return {i: f"Plural Form {i + 1}" for i in range(num)}
 
 
 def get_plural_hints(plural_form: str | None) -> dict[int, str] | None:
@@ -60,9 +69,14 @@ def get_plural_hints(plural_form: str | None) -> dict[int, str] | None:
     match = RE_PLURAL_COUNT.search(plural_form)
 
     # There is a plural form set, but it does not say the actual count of
-    # forms. Probably broken.
-    if not match:
+    # forms, or says there are none. Probably broken.
+    num = int(match.groupdict()["num"]) if match else 0
+    if not num:
         return default_form
+
+    # No language has that many forms, so don't evaluate the formula for them
+    if num > MAX_PLURAL_FORMS:
+        return _numbered_forms(MAX_PLURAL_FORMS)
 
     try:
         hints = {}
@@ -71,8 +85,7 @@ def get_plural_hints(plural_form: str | None) -> dict[int, str] | None:
             is_singular = 1 in g["values"]
             label = "Singular" if is_singular else "Plural"
             hints[g["group"]] = f"{label}, n = {formatted}"
-    except (ValueError, TypeError, KeyError):
-        num = int(match.groupdict()["num"])
-        return {i: f"Plural Form {i + 1}" for i in range(num)}
+    except (ValueError, TypeError, KeyError, ZeroDivisionError, RecursionError):
+        return _numbered_forms(num)
     else:
         return hints

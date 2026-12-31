@@ -105,6 +105,48 @@ def test_plural_hints_unparseable_formula_falls_back() -> None:
     assert result == {0: "Plural Form 1", 1: "Plural Form 2", 2: "Plural Form 3"}
 
 
+@pytest.mark.parametrize(
+    "formula",
+    [
+        pytest.param("n/0", id="division-by-zero"),
+        pytest.param("n%0", id="modulo-zero"),
+        pytest.param("(" * 5000 + "n" + ")" * 5000, id="nested-too-deep"),
+    ],
+)
+def test_plural_hints_formula_that_cannot_be_evaluated_falls_back(formula: str) -> None:
+    """A formula that breaks while being evaluated doesn't break the export."""
+    result = get_plural_hints(f"nplurals=2; plural={formula};")
+    assert result == {0: "Plural Form 1", 1: "Plural Form 2"}
+
+
+def test_plural_hints_without_any_form_fall_back_to_the_default() -> None:
+    """A header announcing no plural forms at all is treated as missing."""
+    assert get_plural_hints("nplurals=0; plural=0;") == {0: "Singular", 1: "Plural"}
+
+
+@pytest.mark.parametrize(
+    ("nplurals", "expected"),
+    [
+        pytest.param(6, 6, id="most-a-language-has"),
+        pytest.param(7, 6, id="one-more"),
+        pytest.param(99999999, 6, id="absurd"),
+    ],
+)
+def test_plural_hints_for_a_broken_formula_are_limited(
+    nplurals: int,
+    expected: int,
+) -> None:
+    """A broken header can't ask for more hints than any language has forms."""
+    result = get_plural_hints(f"nplurals={nplurals}; plural=@@@;")
+    assert list(result) == list(range(expected))
+
+
+def test_plural_hints_for_too_many_forms_skip_the_formula() -> None:
+    """Evaluating a valid formula for millions of forms would take forever."""
+    result = get_plural_hints("nplurals=99999999; plural=(n != 1);")
+    assert result == {i: f"Plural Form {i + 1}" for i in range(6)}
+
+
 def test_format_values_empty() -> None:
     """Empty values list returns empty string."""
     assert _format_values([], has_more=False) == ""
