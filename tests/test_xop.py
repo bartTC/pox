@@ -6,7 +6,7 @@ from pathlib import Path
 import polib
 import pytest
 from openpyxl import Workbook, load_workbook
-from openpyxl.packaging.custom import StringProperty
+from openpyxl.packaging.custom import CustomPropertyList, StringProperty
 
 from pox.base import ConverterError
 from pox.cli.xop_convert import Excel2PoConverter
@@ -1045,6 +1045,43 @@ def test_shifted_sheet_multiline_singular(tmp_path: Path) -> None:
     plural = po.find("%d apple", include_obsolete_entries=True)
     assert plural.msgctxt == "obsolete"
     assert plural.msgid_plural == "%d apples"
+
+
+def test_current_sheet_is_never_repaired(tmp_path: Path) -> None:
+    """Only 1.2.0 shifted rows, so sheets of other versions are left alone."""
+    content = """msgctxt "Total"
+msgid "Total\\n%d files"
+msgstr "合計\\n%d個のファイル"
+"""
+    xlsx_path = _export(tmp_path, content, JA_HEADER)
+    wb = load_workbook(str(xlsx_path))
+    # The translator touched the visible context, so the row no longer
+    # looks aligned and only the version tells it apart from a shifted one.
+    wb.worksheets[0]["B2"].value = "Sum"
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    entry = _import(tmp_path, xlsx_path, "ja")[0]
+    assert entry_key(entry) == (
+        "Total",
+        "Total\n%d files",
+        "",
+        "合計\n%d個のファイル",
+        {},
+        False,
+    )
+
+
+def test_shifted_sheet_without_version_is_repaired(tmp_path: Path) -> None:
+    """A 1.2.0 sheet that lost its properties still gets its rows realigned."""
+    xlsx_path = tmp_path / "noprops_ja.xlsx"
+    wb = load_workbook(str(SHIFTED_XLSX))
+    wb.custom_doc_props = CustomPropertyList()
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    entry = _import(tmp_path, xlsx_path, "ja").find("%d message")
+    assert (entry.msgid_plural, entry.msgctxt) == ("%d messages", "inbox")
 
 
 def test_shifted_sheet_with_translation_filled_in(tmp_path: Path) -> None:

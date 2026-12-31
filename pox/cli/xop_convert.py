@@ -24,6 +24,9 @@ from pox.spreadsheet import (
 from pox.styles import NOT_APPLICABLE_PATTERN, YELLOW
 from pox.utils import dedent
 
+# The only release whose export shifted plural rows, see pop_unlabeled_singular()
+SHIFTED_ROWS_VERSION = "1.2.0"
+
 
 def is_singular_row(cells: tuple, num_translation_cols: int) -> bool:
     """
@@ -131,19 +134,36 @@ class SheetLayout:
     references_col: int | None
     flags_col: int | None
     width: int
+    # Whether plural rows may sit one column to the right of their headers,
+    # see pop_unlabeled_singular().
+    may_have_shifted_rows: bool = False
 
     @classmethod
-    def from_header(cls, header: list) -> "SheetLayout":
-        """Find the columns by their header names."""
+    def from_header(cls, header: list, version: str | None = None) -> "SheetLayout":
+        """
+        Find the columns by their header names.
+
+        The version is the one of the export that wrote the sheet. Only 1.2.0
+        shifted rows, and only in sheets with a single translation column and
+        no singular-source header. A sheet that lost its version is treated as
+        if it could be such a sheet.
+        """
 
         def find(name: str) -> int | None:
             return header.index(name) if name in header else None
 
+        num_translation_cols = sum(
+            1 for h in header[3:] if h and str(h).startswith("Translation")
+        )
+        singular_col = find(SOURCE_SINGULAR_HEADER)
         return cls(
-            num_translation_cols=sum(
-                1 for h in header[3:] if h and str(h).startswith("Translation")
+            may_have_shifted_rows=(
+                version in {None, SHIFTED_ROWS_VERSION}
+                and singular_col is None
+                and num_translation_cols == 1
             ),
-            singular_col=find(SOURCE_SINGULAR_HEADER),
+            num_translation_cols=num_translation_cols,
+            singular_col=singular_col,
             context_col=find(CONTEXT_HEADER),
             obsolete_col=find(OBSOLETE_HEADER),
             tcomment_col=find(TCOMMENT_HEADER),
@@ -185,7 +205,7 @@ def row_to_entry(cells: tuple, layout: SheetLayout) -> polib.POEntry | None:
         return None
 
     unlabeled_singular = None
-    if layout.singular_col is None and not _has_matching_context(cells, row, layout):
+    if layout.may_have_shifted_rows and not _has_matching_context(cells, row, layout):
         unlabeled_singular = pop_unlabeled_singular(row, layout)
     row += [""] * (layout.width - len(row))
 
@@ -300,7 +320,10 @@ class Excel2PoConverter(BaseConverter):
         if len(rows) <= 1:
             self.fail(f'Not enough rows in "{path}".')
 
-        layout = SheetLayout.from_header([c.value for c in rows[0]])
+        layout = SheetLayout.from_header(
+            [c.value for c in rows[0]],
+            version=props.get("PoxConvert"),
+        )
         for cells in rows[1:]:  # Skip header
             entry = row_to_entry(cells, layout)
             if entry is not None:
