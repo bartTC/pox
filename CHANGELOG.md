@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-31
+
 ### Added
 
 - The comment above the PO header, usually the copyright and the translators,
@@ -22,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cut off without notice.
 - The import always writes UTF-8 and now says so in `Content-Type`, also for
   PO files that were exported from another charset.
+- Spreadsheets exported with this version should be imported with it too.
+  Older versions still read them, but leave the `_xHHHH_` form of control
+  characters and the marker of an empty context in the text. Spreadsheets
+  from older versions import as before.
 
 ### Fixed
 
@@ -144,7 +150,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial release with PO-to-Excel conversion.
 
-[Unreleased]: https://github.com/bartTC/pox/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/bartTC/pox/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/bartTC/pox/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/bartTC/pox/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/bartTC/pox/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/bartTC/pox/compare/v1.0.1...v1.1.0
