@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `export` crashed on a `Plural-Forms` formula that divides by zero or is
   nested too deeply, and hung on a header announcing millions of forms.
 - An entry with an empty context (`msgctxt ""`) came back without one.
+- A row copied in the spreadsheet was imported twice, which `msgfmt` rejects.
+  Only the first row of a message is used now, with a warning for the others.
 
 ## [1.3.0] - 2026-12-29
 

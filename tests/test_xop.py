@@ -1578,3 +1578,40 @@ msgstr "Öffnen"
         (None, "Open", "", "Öffnen", {}, False),
         ("", "Old", "", "Alt", {}, True),
     ]
+
+
+def test_copied_row_is_imported_once(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A second row for the same message is skipped; msgfmt rejects duplicates."""
+    content = """msgid "One"
+msgstr "Eins"
+
+msgctxt "menu"
+msgid "One"
+msgstr "Erste"
+
+#~ msgid "One"
+#~ msgstr "Alt"
+"""
+    xlsx_path = _export(tmp_path, content)
+    wb = load_workbook(str(xlsx_path))
+    ws = wb.worksheets[0]
+    copy = [c.value for c in ws[2]]
+    copy[3] = "Uno"
+    ws.append(copy)
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    result = _import(tmp_path, xlsx_path)
+    # Same msgid with another context or as an obsolete entry is no duplicate
+    assert [entry_key(e) for e in result] == [
+        (None, "One", "", "Eins", {}, False),
+        ("menu", "One", "", "Erste", {}, False),
+        (None, "One", "", "Alt", {}, True),
+    ]
+    err = capsys.readouterr().err
+    assert (
+        f'Skipped row 5 of "{xlsx_path}": row 2 already has the message "One".' in err
+    )

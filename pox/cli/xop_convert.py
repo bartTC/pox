@@ -446,10 +446,26 @@ class Excel2PoConverter(BaseConverter):
         if not layout.num_translation_cols:
             self.fail(E.NO_TRANSLATION_COLUMN.value.format(p=path))
 
-        for cells in rows[1:]:  # Skip header
+        # A copied row would make a PO file that msgfmt rejects, so only the
+        # first row of each message is used.
+        seen: dict[tuple[str | None, str, bool], int] = {}
+        for number, cells in enumerate(rows[1:], start=2):  # Skip header
             entry = row_to_entry(cells, layout)
-            if entry is not None:
-                po.append(entry)
+            if entry is None:
+                continue
+            key = (entry.msgctxt, entry.msgid, bool(entry.obsolete))
+            if key in seen:
+                self.warning(
+                    E.DUPLICATE_ROW.value.format(
+                        row=number,
+                        p=path,
+                        other=seen[key],
+                        msgid=entry.msgid,
+                    ),
+                )
+                continue
+            seen[key] = number
+            po.append(entry)
         return po
 
 

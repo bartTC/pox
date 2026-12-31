@@ -34,6 +34,9 @@ class ConversionError(enum.Enum):
     XLSX_UNREADABLE = 'The spreadsheet "{p}" is unreadable.'
     NO_TRANSLATION_COLUMN = 'No "Translation" column found in "{p}".'
     SAME_PO_OUTPUT = 'Skipped "{p}": "{other}" already writes "{out}".'
+    DUPLICATE_ROW = (
+        'Skipped row {row} of "{p}": row {other} already has the message "{msgid}".'
+    )
 
 
 class ConversionErrorDescription(enum.Enum):
