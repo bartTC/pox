@@ -1326,6 +1326,36 @@ def test_released_sheet_imports_like_the_source(
     assert result.metadata == source.metadata
 
 
+# --- What a translator or an odd PO file can do to a sheet -------------------
+
+
+def _options(
+    tmp_path: Path, *xlsx: Path, filename: str = "{lang}.po"
+) -> argparse.Namespace:
+    return argparse.Namespace(
+        xlsx_file=[str(p) for p in xlsx],
+        outdir=tmp_path,
+        filename=filename,
+    )
+
+
+def test_spreadsheets_of_one_language_do_not_overwrite(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A second spreadsheet of the same language is skipped, not written over."""
+    paths = []
+    for name, msgid in (("first", "One"), ("second", "Two")):
+        (tmp_path / name).mkdir()
+        paths.append(_export(tmp_path / name, f'msgid "{msgid}"\nmsgstr ""\n'))
+
+    Excel2PoConverter(options=_options(tmp_path, *paths)).run()
+
+    assert [e.msgid for e in polib.pofile(str(tmp_path / "de.po"))] == ["One"]
+    err = capsys.readouterr().err
+    assert f'Skipped "{paths[1]}": "{paths[0]}" already writes' in err
+
+
 def test_row_with_cleared_id_is_imported(tmp_path: Path) -> None:
     """The id is only there for the translator; without it the entry stays."""
     xlsx_path = _export(
@@ -1397,6 +1427,79 @@ msgstr[0] "eins"
     assert [full_key(e) for e in result] == [
         (*full_key(e)[:-1], [f for f in e.flags if f != "fuzzy"]) for e in source
     ]
+
+
+@pytest.mark.parametrize("language", ["../escaped", "sub/dir", "..", "a\\b"])
+def test_language_that_leaves_the_output_directory_fails(
+    tmp_path: Path,
+    language: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The language of a spreadsheet can't send the PO file somewhere else."""
+    outdir = tmp_path / "out"
+    (outdir / "sub").mkdir(parents=True)
+    xlsx_path = _export(tmp_path, 'msgid "Hello"\nmsgstr "Hallo"\n')
+    wb = load_workbook(str(xlsx_path))
+    next(p for p in wb.custom_doc_props.props if p.name == "Language").value = language
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    with pytest.raises(ConverterError):
+        Excel2PoConverter(options=_options(outdir, xlsx_path)).run()
+    assert "can't be used in a filename" in capsys.readouterr().err
+    assert [p.name for p in tmp_path.rglob("*.po")] == ["input.po"]
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        pytest.param("missing.xlsx", None, id="missing"),
+        pytest.param("broken.xlsx", b"not a zip archive", id="not-a-spreadsheet"),
+        pytest.param("notes.txt", b"some text", id="other-file-type"),
+    ],
+)
+def test_unreadable_spreadsheet_fails_cleanly(
+    tmp_path: Path,
+    name: str,
+    content: bytes | None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A file that is no spreadsheet gives an error message, not a traceback."""
+    path = tmp_path / name
+    if content is not None:
+        path.write_bytes(content)
+    with pytest.raises(ConverterError):
+        Excel2PoConverter(options=_options(tmp_path, path)).run()
+    assert f'The spreadsheet "{path}" is unreadable.' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("filename", ["{date}.po", "{}.po", "{lang.po", "{lang.x}.po"])
+def test_filename_with_unknown_variable_fails(
+    tmp_path: Path,
+    filename: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The import only knows {lang}; anything else is reported before it starts."""
+    with pytest.raises(ConverterError):
+        Excel2PoConverter(options=_options(tmp_path, filename=filename))
+    assert "Use only {lang}." in capsys.readouterr().err
+
+
+def test_sheet_without_translation_column_fails(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A sheet whose translation column was deleted can't be imported."""
+    xlsx_path = _export(tmp_path, 'msgid "Hello"\nmsgstr "Hallo"\n')
+    wb = load_workbook(str(xlsx_path))
+    wb.worksheets[0].delete_cols(4)
+    wb.save(str(xlsx_path))
+    wb.close()
+
+    with pytest.raises(ConverterError):
+        Excel2PoConverter(options=_options(tmp_path, xlsx_path)).run()
+    assert 'No "Translation" column found' in capsys.readouterr().err
+    assert not (tmp_path / "de.po").exists()
 
 
 def test_inserted_column_in_a_sheet_without_hidden_columns(tmp_path: Path) -> None:

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `import` skips a spreadsheet with a warning if an earlier one in the same
+  run already wrote the same `.po` file. Previously the last one silently
+  overwrote the others.
 - `export` skips a PO file with a warning if one of its texts is longer than
   the 32,767 characters a spreadsheet cell can hold. Previously the text was
   cut off without notice.
@@ -26,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A column inserted into the spreadsheet, for notes for example, shifted the
   columns the import reads. They are now found by their headers.
 - A row whose id cell was cleared was dropped on import.
+- A language containing a path separator, in the PO header, `--language` or
+  the spreadsheet, could write the output outside the output directory.
+- `import` ended in a traceback for a missing or broken spreadsheet and for
+  a spreadsheet without a translation column, and both commands for a
+  filename with an unknown variable. They now exit with a message.
 
 ## [1.3.0] - 2026-12-29
 

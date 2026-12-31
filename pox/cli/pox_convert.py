@@ -9,7 +9,12 @@ from pathlib import Path
 
 import polib
 
-from pox.base import ArgumentFormatter, BaseConverter, ConverterError
+from pox.base import (
+    ArgumentFormatter,
+    BaseConverter,
+    ConverterError,
+    is_safe_language,
+)
 from pox.datastructures import (
     Message,
     PluralTranslation,
@@ -86,6 +91,8 @@ class Po2ExcelConverter(BaseConverter):
         if options.outdir and (not options.outdir.is_dir()):
             self.fail(E.OUTPUT_DIR_DOES_NOT_EXIST.value.format(outdir=options.outdir))
 
+        self.check_filename(options.filename, lang="", date="")
+
         # Glob and gather all given po files and check for their existence.
         # glob.glob, unlike Path.glob, accepts absolute patterns too.
         for po_glob in options.po_file:
@@ -142,6 +149,10 @@ class Po2ExcelConverter(BaseConverter):
         if not language:
             self.warning(E.NO_LANGUAGE.value.format(p=path))
             self.warning_descriptions.append(D.MISSING_LANGUAGE)
+            return
+
+        if not is_safe_language(language):
+            self.warning(E.UNSAFE_LANGUAGE.value.format(p=path, language=language))
             return
 
         if self.options.fuzzy == "stop" and (fuzzy_entries := pofile.fuzzy_entries()):

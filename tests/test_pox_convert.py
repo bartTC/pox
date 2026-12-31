@@ -271,6 +271,25 @@ def test_empty_po_exports_header_only(tmp_path: Path) -> None:
     assert _exported_msgids(tmp_path / "de.xlsx") == []
 
 
+@pytest.mark.parametrize("filename", ["{foo}.xlsx", "{}.xlsx", "{lang.xlsx"])
+def test_filename_with_unknown_variable_fails(
+    tmp_path: Path,
+    filename: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Only {lang} and {date} exist; anything else is reported before it starts."""
+    opts = argparse.Namespace(
+        po_file=[str(FIXTURES / "singular.po")],
+        outdir=tmp_path,
+        filename=filename,
+        language=None,
+        fuzzy="stop",
+    )
+    with pytest.raises(ConverterError):
+        Po2ExcelConverter(options=opts)
+    assert "Use only {lang} and {date}." in capsys.readouterr().err
+
+
 def _po_with(tmp_path: Path, entries: str, language: str = "de") -> Path:
     po_path = tmp_path / "input.po"
     po_path.write_text(
@@ -305,3 +324,25 @@ def test_text_too_long_for_a_cell_skips_the_file(
     asyncio.run(conv.run())
     assert not list(tmp_path.glob("*.xlsx"))
     assert "is longer than the 32767 characters" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("language", ["../escaped", "sub/dir", ".."])
+@pytest.mark.parametrize("source", ["header", "option"])
+def test_language_that_leaves_the_output_directory_is_skipped(
+    tmp_path: Path,
+    language: str,
+    source: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The language of a PO file can't send the spreadsheet somewhere else."""
+    outdir = tmp_path / "out"
+    (outdir / "sub").mkdir(parents=True)
+    in_header = language if source == "header" else "de"
+    po_path = _po_with(tmp_path, 'msgid "a"\nmsgstr ""\n', language=in_header)
+    option = language if source == "option" else None
+
+    conv = _converter(outdir, str(po_path), language=option)
+    asyncio.run(conv.run())
+
+    assert not list(tmp_path.rglob("*.xlsx"))
+    assert "can't be used in a filename" in capsys.readouterr().err

@@ -1,5 +1,6 @@
 """Tests for PO-to-Excel conversion (pox-convert)."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -127,6 +128,16 @@ def test_version_property(singular_xlsx: Path) -> None:
     props = {prop.name: prop.value for prop in wb.custom_doc_props.props}
     wb.close()
     assert props["PoxConvert"] == pox.__version__
+
+
+def test_filename_variables(tmp_path: Path, singular_po: Path) -> None:
+    """{lang} and {date} in the filename stand for the language and the day."""
+    context = build_context(singular_po)
+    context.created = datetime(2026, 1, 2, 23, 59, tzinfo=UTC)
+    gen = SpreadsheetGenerator(outdir=tmp_path)
+    path = gen.generate(filename="{lang}_{date}.xlsx", context=context)
+    assert path == tmp_path / "de_2026-01-02.xlsx"
+    assert path.exists()
 
 
 @pytest.mark.parametrize(

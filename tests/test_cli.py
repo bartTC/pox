@@ -87,3 +87,29 @@ def test_import_bad_outdir_exits(
     with pytest.raises(SystemExit) as exc:
         _run(monkeypatch, "import", "-o", str(tmp_path / "missing"), "x.xlsx")
     assert exc.value.code == 1
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["import", "missing.xlsx"], id="import-missing-file"),
+        pytest.param(["import", "x.xlsx", "-f", "{date}.po"], id="import-bad-filename"),
+        pytest.param(
+            ["export", "django.po", "-f", "{x}.xlsx"], id="export-bad-filename"
+        ),
+    ],
+)
+def test_bad_input_exits_without_traceback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    args: list[str],
+) -> None:
+    """What the user got wrong ends in a message and status 1."""
+    monkeypatch.chdir(tmp_path)
+    shutil.copy(FIXTURES / "singular.po", tmp_path / "django.po")
+    with pytest.raises(SystemExit) as exc:
+        _run(monkeypatch, *args)
+    assert exc.value.code == 1
+    assert capsys.readouterr().err.startswith("❌")
+    assert not list(tmp_path.glob("*.xlsx"))

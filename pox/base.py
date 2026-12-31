@@ -28,6 +28,16 @@ class ArgumentFormatter(
         super().__init__(prog, **kwargs)
 
 
+def is_safe_language(language: str) -> bool:
+    """
+    Return whether a language can stand in for {lang} in a filename.
+
+    It comes from the PO file or the spreadsheet, so it must not be able to
+    point the output to another directory.
+    """
+    return language not in {".", ".."} and not any(c in language for c in "/\\\0")
+
+
 class ConverterError(Exception):
     """Raised to abort conversion with an error message."""
 
@@ -48,6 +58,14 @@ class BaseConverter:
         sys.stderr.write(f"{icon}{message}\n")
         sys.stderr.flush()
         raise ConverterError(message)
+
+    def check_filename(self, filename: str, **variables: str) -> None:
+        """Fail if the filename format uses anything but the given variables."""
+        try:
+            filename.format(**variables)
+        except (KeyError, IndexError, ValueError, AttributeError, TypeError):
+            names = " and ".join(f"{{{name}}}" for name in variables)
+            self.fail(E.BAD_FILENAME.value.format(filename=filename, variables=names))
 
     def warning(self, message: str | E, icon: str | None = "⚠️") -> None:
         """Print a warning message to stderr."""

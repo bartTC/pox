@@ -21,10 +21,19 @@ class ConversionError(enum.Enum):
     )
     OUTPUT_DIR_DOES_NOT_EXIST = 'The  output directory "{outdir}" does not exist '
     NO_LANGUAGE = 'The po file "{p}" has no "Language" set in it\'s metadata.'
+    UNSAFE_LANGUAGE = (
+        'Skipped "{p}": its language "{language}" can\'t be used in a filename.'
+    )
+    BAD_FILENAME = (
+        'The filename "{filename}" is not a valid format. Use only {variables}.'
+    )
     TEXT_TOO_LONG = (
         'Skipped "{p}": the text starting with "{start}" is longer than the '
         "{limit} characters a spreadsheet cell can hold."
     )
+    XLSX_UNREADABLE = 'The spreadsheet "{p}" is unreadable.'
+    NO_TRANSLATION_COLUMN = 'No "Translation" column found in "{p}".'
+    SAME_PO_OUTPUT = 'Skipped "{p}": "{other}" already writes "{out}".'
 
 
 class ConversionErrorDescription(enum.Enum):

@@ -4,11 +4,13 @@ import argparse
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from zipfile import BadZipFile
 
 import polib
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 
-from pox.base import ArgumentFormatter, BaseConverter
+from pox.base import ArgumentFormatter, BaseConverter, is_safe_language
 from pox.spreadsheet import (
     COMMENT_HEADER,
     CONTEXT_HEADER,
@@ -24,6 +26,7 @@ from pox.spreadsheet import (
 )
 from pox.styles import NOT_APPLICABLE_PATTERN, YELLOW
 from pox.utils import dedent
+from pox.warnings import ConversionError as E
 
 # Headers of the visible context and source columns
 LABEL_HEADER = "Context"
@@ -330,13 +333,18 @@ class Excel2PoConverter(BaseConverter):
     """Convert Excel spreadsheets back to PO files."""
 
     options: argparse.Namespace
+    # Output path -> spreadsheet it was written from, to catch overwrites
+    outputs: dict[Path, Path]
 
     def __init__(self, options: argparse.Namespace) -> None:
         """Initialize converter and validate output directory."""
         self.options = options
+        self.outputs = {}
 
         if options.outdir and not options.outdir.is_dir():
             self.fail(f'The output directory "{options.outdir}" does not exist.')
+
+        self.check_filename(options.filename, lang="")
 
     def run(self) -> None:
         """Convert all provided xlsx files to PO format."""
@@ -345,7 +353,10 @@ class Excel2PoConverter(BaseConverter):
 
     def convert_xlsx(self, path: Path) -> None:
         """Parse an xlsx file and write a corresponding PO file."""
-        wb = load_workbook(str(path), read_only=True, data_only=True)
+        try:
+            wb = load_workbook(str(path), read_only=True, data_only=True)
+        except (OSError, BadZipFile, InvalidFileException):
+            self.fail(E.XLSX_UNREADABLE.value.format(p=path))
 
         # Read custom properties for metadata
         props = {prop.name: prop.value for prop in wb.custom_doc_props}
@@ -355,17 +366,53 @@ class Excel2PoConverter(BaseConverter):
             self.warning(f'No "Language" property found in "{path}". Using filename.')
             language = path.stem.split("_", 1)[-1] if "_" in path.stem else "unknown"
 
-        # Find the translations sheet
-        ws = None
-        for sheet_name in wb.sheetnames:
-            if sheet_name.startswith("Translations"):
-                ws = wb[sheet_name]
-                break
+        out_path = self.claim_output(path, language)
+        if out_path is None:
+            wb.close()
+            return
 
+        po = self.read_catalog(wb, path, language, version=props.get("PoxConvert"))
+        wb.close()
+
+        po.save(str(out_path))
+        self.ok(f"Created {out_path}")
+
+    def claim_output(self, path: Path, language: str) -> Path | None:
+        """
+        Return where the PO file of a spreadsheet goes, or None to skip it.
+
+        Two spreadsheets of one language would write the same PO file. The
+        first is kept instead of overwritten.
+        """
+        if not is_safe_language(language):
+            self.fail(E.UNSAFE_LANGUAGE.value.format(p=path, language=language))
+
+        out_path: Path = self.options.outdir / self.options.filename.format(
+            lang=language,
+        )
+        if other := self.outputs.get(out_path.resolve()):
+            self.warning(
+                E.SAME_PO_OUTPUT.value.format(p=path, other=other, out=out_path),
+            )
+            return None
+        self.outputs[out_path.resolve()] = path
+        return out_path
+
+    def read_catalog(
+        self,
+        wb: Workbook,
+        path: Path,
+        language: str,
+        version: str | None,
+    ) -> polib.POFile:
+        """Build the PO file from the sheets of a workbook."""
+        ws = next(
+            (wb[name] for name in wb.sheetnames if name.startswith("Translations")),
+            None,
+        )
         if ws is None:
             self.fail(f'No "Translations" sheet found in "{path}".')
 
-        # Parse rows into polib entries
         po = polib.POFile()
         po.metadata = read_po_header(wb) or {
             "Content-Type": "text/plain; charset=UTF-8",
@@ -376,22 +423,15 @@ class Excel2PoConverter(BaseConverter):
         if len(rows) <= 1:
             self.fail(f'Not enough rows in "{path}".')
 
-        layout = SheetLayout.from_header(
-            [c.value for c in rows[0]],
-            version=props.get("PoxConvert"),
-        )
+        layout = SheetLayout.from_header([c.value for c in rows[0]], version=version)
+        if not layout.num_translation_cols:
+            self.fail(E.NO_TRANSLATION_COLUMN.value.format(p=path))
+
         for cells in rows[1:]:  # Skip header
             entry = row_to_entry(cells, layout)
             if entry is not None:
                 po.append(entry)
-
-        wb.close()
-
-        # Write the PO file
-        out_filename = self.options.filename.format(lang=language)
-        out_path = self.options.outdir / out_filename
-        po.save(str(out_path))
-        self.ok(f"Created {out_path}")
+        return po
 
 
 def main() -> None:  # pragma: no cover - standalone CLI, see pox.cli.main
